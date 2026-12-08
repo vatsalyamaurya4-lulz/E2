@@ -11,7 +11,9 @@ import {
   WrenchIcon,
 } from './Icons';
 import {
+  getMaxTrainUpgradeLevel,
   LOCATIONS,
+  LOCOMOTIVES,
   signedRingDeltaMeters,
   TRAIN_UPGRADE_ORDER,
   TRAIN_UPGRADES,
@@ -52,6 +54,7 @@ export function GameHud({
   onTriggerSteam,
   onSkipCooldown,
 }: GameHudProps) {
+  const activeLoco = LOCOMOTIVES[hud.locomotiveId];
   const hpRatio = hud.maxHp > 0 ? Math.max(0, Math.min(1, hud.hp / hud.maxHp)) : 0;
   const hullStatus =
     hpRatio > 0.6 ? 'Intact' : hpRatio > 0.3 ? 'Damaged' : 'Critical';
@@ -74,7 +77,8 @@ export function GameHud({
     TRAIN_UPGRADE_ORDER.some((id) => {
       const lvl = hud.upgrades[id];
       const def = TRAIN_UPGRADES[id];
-      return lvl < def.maxLevel && hud.coins >= def.costs[lvl];
+      const maxLvl = getMaxTrainUpgradeLevel(id, hud.locomotiveId);
+      return lvl < maxLvl && hud.coins >= def.costs[lvl];
     });
 
   const steamReady = hud.steamCharge >= 100;
@@ -90,7 +94,7 @@ export function GameHud({
           kind: 'signal' as const,
           label: 'Radio Signal',
           target: LOCATIONS.ashford_siding.name,
-          bearing: `${Math.abs(delta).toLocaleString()} m ${delta >= 0 ? 'CW (D →)' : '(← A) CCW'}`,
+          bearing: `${Math.abs(delta).toLocaleString()} m ${delta >= 0 ? 'Ahead (D →)' : '(← A) Astern'}`,
         };
       }
     }
@@ -112,7 +116,7 @@ export function GameHud({
         kind: 'waypoint' as const,
         label: 'Waypoint',
         target: wp.name,
-        bearing: `${Math.abs(delta).toLocaleString()} m ${delta >= 0 ? 'CW (D →)' : '(← A) CCW'}`,
+        bearing: `${Math.abs(delta).toLocaleString()} m ${delta >= 0 ? 'Ahead (D →)' : '(← A) Astern'}`,
       };
     }
     if (hud.activeCargo.length > 0) {
@@ -129,7 +133,7 @@ export function GameHud({
         bearing:
           hud.nearbyLocationId === dest.id
             ? 'Deliver Here (E)'
-            : `${Math.abs(delta).toLocaleString()} m ${delta >= 0 ? 'CW (D →)' : '(← A) CCW'}`,
+            : `${Math.abs(delta).toLocaleString()} m ${delta >= 0 ? 'Ahead (D →)' : '(← A) Astern'}`,
       };
     }
     return null;
@@ -140,11 +144,11 @@ export function GameHud({
       {/* TOP BAR */}
       <div className="flex flex-col gap-3">
         <div className="flex items-start justify-between gap-4">
-          {/* Top-Left: Hull Health + Coins + Score */}
-          <div className="pointer-events-auto flex flex-col gap-2 rounded-md border border-[#F2EDE4]/10 bg-[#181615]/88 px-4 py-3 backdrop-blur-sm min-w-[248px]">
+          {/* Top-Left: Locomotive Hull Health + Coins + Score */}
+          <div className="pointer-events-auto flex flex-col gap-2 rounded-md border border-[#F2EDE4]/10 bg-[#181615]/88 px-4 py-3 backdrop-blur-sm min-w-[258px]">
             <div className="flex items-center justify-between gap-4 text-xs">
               <span className="font-medium text-[#D6CEC2]">
-                E2 Hull · {hullStatus}
+                {activeLoco.shortName} Hull · {hullStatus}
               </span>
               <span className="font-mono font-bold text-[#F2EDE4] tabular-nums">
                 {hud.hp} / {hud.maxHp}
@@ -164,6 +168,12 @@ export function GameHud({
                 </span>
               </div>
               <div className="flex items-baseline gap-1.5">
+                <span className="text-[#AFA598]">Cars</span>
+                <span className="font-mono text-sm font-semibold text-[#6BE694] tabular-nums">
+                  {hud.activeCargo.length}/{hud.maxCargoCapacity}
+                </span>
+              </div>
+              <div className="flex items-baseline gap-1.5">
                 <span className="text-[#AFA598]">Score</span>
                 <span className="font-mono text-sm font-semibold text-[#F2EDE4] tabular-nums">
                   {hud.score.toLocaleString()}
@@ -172,7 +182,7 @@ export function GameHud({
             </div>
           </div>
 
-          {/* Top-Center: Day, Location, Ring Milepost, Wave Progress & Intermission Actions */}
+          {/* Top-Center: Day, Location, Milepost, Wave Progress & Intermission Actions */}
           <div className="pointer-events-auto flex flex-col items-center gap-2">
             {hud.wavePhase === 'COOLDOWN' ? (
               <div className="flex flex-wrap items-center justify-center gap-2.5 rounded-md border border-[#E89020]/35 bg-[#181615]/92 px-4 py-2.5 text-sm backdrop-blur-sm">
@@ -214,7 +224,7 @@ export function GameHud({
                   </button>
                 ) : (
                   <span className="text-xs text-[#BFB6A8]">
-                    Drive around the ring to a town or outpost
+                    Drive to a town, outpost, or Trainyard
                   </span>
                 )}
                 <button
@@ -289,7 +299,7 @@ export function GameHud({
                       ·
                     </span>
                     <span className="font-mono text-[#6BE694]">
-                      {hud.activeCargo.length} Cargo Aboard
+                      {hud.activeCargo.length} Car{hud.activeCargo.length > 1 ? 's' : ''} Coupled
                     </span>
                   </>
                 )}
@@ -318,7 +328,7 @@ export function GameHud({
             )}
           </div>
 
-          {/* Top-Right: Rail Map, Workshop, Mute, Pause */}
+          {/* Top-Right: Route Map, Workshop, Mute, Pause/Save */}
           <div className="pointer-events-auto flex items-center gap-2">
             <button
               type="button"
@@ -332,8 +342,8 @@ export function GameHud({
               }`}
               title={
                 hud.crew.survivorAboard
-                  ? 'Open Circular Iron Ring Map (M)'
-                  : 'Drive Clockwise to Ashford Signal Box (360 m) and rescue Eli during intermission to unlock Ring Map'
+                  ? 'Open Wasteland Route Map (M)'
+                  : 'Drive Forward to Ashford Signal Box (360 m) and rescue Eli during intermission to unlock Route Map'
               }
             >
               {hud.crew.survivorAboard ? (
@@ -364,15 +374,19 @@ export function GameHud({
               aria-label={muted ? 'Unmute sound' : 'Mute sound'}
               title={muted ? 'Unmute sound' : 'Mute sound'}
             >
-              {muted ? <VolumeOffIcon className="h-4 w-4" /> : <VolumeOnIcon className="h-4 w-4" />}
+              {muted ? (
+                <VolumeOffIcon className="h-4 w-4" />
+              ) : (
+                <VolumeOnIcon className="h-4 w-4" />
+              )}
             </button>
 
             <button
               type="button"
               onClick={onTogglePause}
               className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-[#F2EDE4]/15 bg-[#181615]/88 text-[#E5DFD5] transition-colors hover:border-[#E89020]/50 hover:text-[#F2EDE4] cursor-pointer"
-              aria-label="Pause game"
-              title="Pause (Esc)"
+              aria-label="Pause and save game"
+              title="Pause / Save (Esc)"
             >
               <PauseIcon className="h-4 w-4" />
             </button>
@@ -391,10 +405,13 @@ export function GameHud({
       <div className="flex flex-wrap items-end justify-between gap-4">
         {/* Bottom-Left: Locomotive Speed & Steam Blast */}
         <div className="pointer-events-auto flex items-center gap-3 rounded-md border border-[#F2EDE4]/10 bg-[#181615]/88 px-4 py-2.5 backdrop-blur-sm">
-          <div className="min-w-[82px]">
-            <div className="text-xs text-[#AFA598]">Speed</div>
+          <div className="min-w-[104px]">
+            <div className="text-xs text-[#AFA598]">
+              Speed · Max {hud.maxSpeedKmh}
+            </div>
             <div className="font-mono text-base font-bold text-[#F2EDE4] tabular-nums">
-              {hud.speedKmh} <span className="text-xs font-normal text-[#AFA598]">km/h</span>
+              {hud.speedKmh}{' '}
+              <span className="text-xs font-normal text-[#AFA598]">km/h</span>
             </div>
           </div>
 
@@ -464,7 +481,9 @@ export function GameHud({
 
           <div className="min-w-[88px] px-1 text-right">
             <div className="text-xs text-[#AFA598]">
-              {hud.reloading ? 'Reloading' : WEAPONS[hud.activeWeapon].shortName}
+              {hud.reloading
+                ? 'Reloading'
+                : WEAPONS[hud.activeWeapon].shortName}
             </div>
             <div className="font-mono text-base font-bold text-[#F2EDE4] tabular-nums">
               {hud.reloading ? (
@@ -485,7 +504,7 @@ export function GameHud({
 
         {/* Bottom-Right: Compact Controls Reminder */}
         <div className="hidden xl:block rounded-md border border-[#F2EDE4]/8 bg-[#181615]/75 px-3.5 py-2 text-xs text-[#AFA598]">
-          D / A Drive · E Interact · M Map · R Reload
+          D / A Drive · E Interact · M Map · Esc Save/Pause
         </div>
       </div>
     </div>

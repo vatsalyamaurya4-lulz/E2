@@ -1,6 +1,8 @@
+import { LOCOMOTIVES } from './catalog';
 import type {
   LocationId,
   LocationKind,
+  LocomotiveId,
   NpcId,
   TrainUpgradesState,
   WeaponId,
@@ -25,6 +27,29 @@ export interface RenderLandmark {
   hasDeliverableCargo?: boolean;
 }
 
+export interface RenderRiver {
+  id: string;
+  name: string;
+  x: number;
+  widthPx: number;
+  bridgeStyle: 'stone' | 'truss' | 'trestle' | 'steel';
+  waterColor: string;
+  shallowColor: string;
+  angleOffset: number;
+}
+
+export interface RenderCargoCar {
+  id: string;
+  goodsName: string;
+  destinationName: string;
+  fromHopeTown?: boolean;
+}
+
+export interface RenderLightningArc {
+  points: Array<{ x: number; y: number }>;
+  alpha: number;
+}
+
 export interface RenderTrain {
   x: number;
   y: number;
@@ -35,14 +60,23 @@ export interface RenderTrain {
   recoil: number;
   muzzleFlash: number;
   activeWeapon: WeaponId;
+  locomotiveId: LocomotiveId;
   upgrades: TrainUpgradesState;
+  cargoCars: RenderCargoCar[];
   hitFlash: number;
   portTurretAngle: number;
   starboardTurretAngle: number;
   flakAngle: number;
+  nosePortAngle: number;
+  noseStarboardAngle: number;
+  siegeAngle: number;
   portFlash: number;
   starboardFlash: number;
   flakFlash: number;
+  nosePortFlash: number;
+  noseStarboardFlash: number;
+  siegeFlash: number;
+  flameActiveTimer: number;
   steamBlastTimer: number;
   steamBlastRadius: number;
 }
@@ -133,6 +167,7 @@ export interface RenderDecal {
 export interface RenderState {
   width: number;
   height: number;
+  zoom: number;
   cameraX: number;
   cameraY: number;
   shakeX: number;
@@ -141,6 +176,8 @@ export interface RenderState {
   dustTint: string;
   loopCircumferenceMeters: number;
   landmarks: RenderLandmark[];
+  rivers: RenderRiver[];
+  lightningArcs: RenderLightningArc[];
   time: number;
   train: RenderTrain;
   zombies: RenderZombie[];
@@ -167,35 +204,42 @@ export function renderGameScene(
   ctx: CanvasRenderingContext2D,
   state: RenderState
 ) {
-  const { width, height } = state;
+  const { width, height, zoom } = state;
 
   ctx.save();
-  // Base wasteland earth (tinted by current railway location)
+  // Base wasteland earth (tinted by current region)
   ctx.fillStyle = state.groundTint;
   ctx.fillRect(0, 0, width, height);
 
-  // Translate to world coordinates (track centerline is y = 0)
-  const offsetX = width * 0.5 - state.cameraX + state.shakeX;
-  const offsetY = height * 0.5 - state.cameraY + state.shakeY;
-  ctx.translate(offsetX, offsetY);
+  // Apply larger tactical zoom centered on viewport
+  ctx.translate(width * 0.5 + state.shakeX, height * 0.5 + state.shakeY);
+  ctx.scale(zoom, zoom);
+  ctx.translate(-state.cameraX, -state.cameraY);
 
-  const viewLeft = state.cameraX - width * 0.65;
-  const viewRight = state.cameraX + width * 0.65;
-  const viewTop = state.cameraY - height * 0.65;
-  const viewBottom = state.cameraY + height * 0.65;
+  const halfWorldW = (width * 0.65) / zoom;
+  const halfWorldH = (height * 0.65) / zoom;
+  const viewLeft = state.cameraX - halfWorldW;
+  const viewRight = state.cameraX + halfWorldW;
+  const viewTop = state.cameraY - halfWorldH;
+  const viewBottom = state.cameraY + halfWorldH;
 
   drawWastelandGround(ctx, viewLeft, viewRight, viewTop, viewBottom, state.dustTint);
+  drawLevelCrossings(ctx, viewLeft, viewRight, viewTop, viewBottom, state.landmarks, state.rivers);
+  drawRivers(ctx, state.rivers, viewLeft, viewRight, viewTop, viewBottom, state.time);
   drawRailwayTrack(ctx, viewLeft, viewRight);
-  drawMileposts(ctx, viewLeft, viewRight, state.loopCircumferenceMeters);
+  drawRailwayBridges(ctx, state.rivers, viewLeft, viewRight);
+  drawMileposts(ctx, viewLeft, viewRight, state.loopCircumferenceMeters, state.rivers);
   drawDecals(ctx, state.decals, viewLeft, viewRight);
-  drawWastelandProps(ctx, viewLeft, viewRight, state.landmarks);
+  drawTelegraphLine(ctx, viewLeft, viewRight, state.rivers);
+  drawWastelandProps(ctx, viewLeft, viewRight, state.landmarks, state.rivers);
   for (const lm of state.landmarks) {
     drawLocationLandmark(ctx, lm, state.time, viewLeft, viewRight);
   }
   drawObstacles(ctx, state.obstacles);
   drawCoins(ctx, state.coins, state.time);
   drawZombies(ctx, state.zombies);
-  drawE2Locomotive(ctx, state.train, state.time);
+  drawTrainConsist(ctx, state.train, state.time);
+  drawLightningArcs(ctx, state.lightningArcs);
   drawProjectiles(ctx, state.projectiles);
   drawParticles(ctx, state.particles);
   drawFloatingTexts(ctx, state.floatingTexts);
@@ -206,13 +250,13 @@ export function renderGameScene(
   const grad = ctx.createRadialGradient(
     width * 0.5,
     height * 0.5,
-    Math.min(width, height) * 0.34,
+    Math.min(width, height) * 0.36,
     width * 0.5,
     height * 0.5,
-    Math.max(width, height) * 0.72
+    Math.max(width, height) * 0.74
   );
   grad.addColorStop(0, 'rgba(15, 13, 12, 0)');
-  grad.addColorStop(1, 'rgba(12, 10, 9, 0.46)');
+  grad.addColorStop(1, 'rgba(12, 10, 9, 0.44)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, width, height);
 
@@ -250,15 +294,15 @@ function drawWastelandGround(
       const px = col * tile + r1 * tile;
       const py = row * tile + r2 * tile;
 
-      // Cracked ash / dusty patch
-      ctx.fillStyle = dustTint;
-      ctx.globalAlpha = 0.25 + hash2d(seed + 5) * 0.2;
+      // Cracked ash / dusty patch or dry moss bed
+      ctx.fillStyle = r1 > 0.68 ? '#2F362B' : dustTint;
+      ctx.globalAlpha = 0.24 + hash2d(seed + 5) * 0.2;
       ctx.beginPath();
       ctx.ellipse(
         px,
         py,
-        36 + r1 * 55,
-        24 + r2 * 35,
+        42 + r1 * 64,
+        28 + r2 * 40,
         r1 * Math.PI,
         0,
         Math.PI * 2
@@ -267,15 +311,181 @@ function drawWastelandGround(
 
       // Scattered pebbles
       ctx.fillStyle = '#1B1917';
-      ctx.globalAlpha = 0.32;
+      ctx.globalAlpha = 0.3;
       for (let p = 0; p < 3; p++) {
-        const rx = px + (hash2d(seed + p * 11) - 0.5) * 140;
-        const ry = py + (hash2d(seed + p * 23) - 0.5) * 140;
+        const rx = px + (hash2d(seed + p * 11) - 0.5) * 150;
+        const ry = py + (hash2d(seed + p * 23) - 0.5) * 150;
         ctx.fillRect(rx, ry, 3 + (p % 2) * 2, 2 + (p % 2));
       }
     }
   }
   ctx.globalAlpha = 1;
+}
+
+function drawLevelCrossings(
+  ctx: CanvasRenderingContext2D,
+  viewLeft: number,
+  viewRight: number,
+  viewTop: number,
+  viewBottom: number,
+  landmarks: RenderLandmark[],
+  rivers: RenderRiver[]
+) {
+  const step = 1920;
+  const first = Math.floor(viewLeft / step) * step;
+  for (let rx = first; rx <= viewRight + step; rx += step) {
+    const roadX = rx + 820;
+    if (roadX < viewLeft - 140 || roadX > viewRight + 140) continue;
+    if (landmarks.some((lm) => Math.abs(roadX - lm.x) < 340)) continue;
+    if (rivers.some((rv) => Math.abs(roadX - rv.x) < rv.widthPx + 140)) continue;
+
+    ctx.save();
+    // Dusty dirt wagon road crossing north-to-south
+    ctx.fillStyle = '#3A3229';
+    ctx.beginPath();
+    ctx.moveTo(roadX - 28, viewTop - 60);
+    ctx.lineTo(roadX + 28, viewTop - 60);
+    ctx.lineTo(roadX + 54, viewBottom + 60);
+    ctx.lineTo(roadX - 2, viewBottom + 60);
+    ctx.closePath();
+    ctx.fill();
+
+    // Tire ruts
+    ctx.strokeStyle = 'rgba(26, 22, 18, 0.5)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(roadX - 10, viewTop - 60);
+    ctx.lineTo(roadX + 16, viewBottom + 60);
+    ctx.moveTo(roadX + 10, viewTop - 60);
+    ctx.lineTo(roadX + 36, viewBottom + 60);
+    ctx.stroke();
+
+    // Wooden grade-crossing planks over track zone
+    ctx.fillStyle = '#4B3A2A';
+    ctx.fillRect(roadX - 24, -44, 52, 88);
+    ctx.strokeStyle = '#251C14';
+    ctx.lineWidth = 1.5;
+    for (let py = -40; py <= 40; py += 10) {
+      ctx.beginPath();
+      ctx.moveTo(roadX - 24, py);
+      ctx.lineTo(roadX + 28, py);
+      ctx.stroke();
+    }
+
+    // Crossbuck warning posts
+    for (const [cx, cy] of [
+      [roadX - 36, -84],
+      [roadX + 42, 84],
+    ]) {
+      ctx.fillStyle = '#1E1B18';
+      ctx.fillRect(cx - 3, cy - 3, 6, 6);
+      ctx.strokeStyle = '#DDD5C5';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(cx - 8, cy - 8);
+      ctx.lineTo(cx + 8, cy + 8);
+      ctx.moveTo(cx + 8, cy - 8);
+      ctx.lineTo(cx - 8, cy + 8);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+function drawRivers(
+  ctx: CanvasRenderingContext2D,
+  rivers: RenderRiver[],
+  viewLeft: number,
+  viewRight: number,
+  viewTop: number,
+  viewBottom: number,
+  time: number
+) {
+  for (const rv of rivers) {
+    if (rv.x + rv.widthPx + 240 < viewLeft || rv.x - rv.widthPx - 240 > viewRight) {
+      continue;
+    }
+
+    ctx.save();
+    const halfW = rv.widthPx * 0.5;
+    const steps = 16;
+    const spanY = viewBottom - viewTop + 220;
+    const yStart = viewTop - 110;
+
+    const getCenterX = (y: number) =>
+      rv.x + Math.sin(y * 0.0055 + rv.widthPx) * 44 + y * rv.angleOffset;
+
+    const traceRiverBand = (extraHalf: number) => {
+      ctx.beginPath();
+      for (let i = 0; i <= steps; i++) {
+        const y = yStart + (i / steps) * spanY;
+        const cx = getCenterX(y) - halfW - extraHalf;
+        if (i === 0) ctx.moveTo(cx, y);
+        else ctx.lineTo(cx, y);
+      }
+      for (let i = steps; i >= 0; i--) {
+        const y = yStart + (i / steps) * spanY;
+        const cx = getCenterX(y) + halfW + extraHalf;
+        ctx.lineTo(cx, y);
+      }
+      ctx.closePath();
+    };
+
+    // Muddy rocky riverbanks
+    traceRiverBand(30);
+    ctx.fillStyle = '#332C24';
+    ctx.fill();
+
+    // Wet gravel shoals
+    traceRiverBand(14);
+    ctx.fillStyle = '#2A2D2B';
+    ctx.fill();
+
+    // Shallow water border
+    traceRiverBand(0);
+    ctx.fillStyle = rv.shallowColor;
+    ctx.fill();
+
+    // Deep main river current
+    traceRiverBand(-24);
+    ctx.fillStyle = rv.waterColor;
+    ctx.fill();
+
+    // Animated flowing current streaks & rapids foam
+    ctx.strokeStyle = 'rgba(205, 232, 240, 0.22)';
+    ctx.lineWidth = 2;
+    const flowOffset = (time * 58) % 90;
+    for (let lane = -3; lane <= 3; lane++) {
+      const laneOffset = lane * (halfW * 0.24);
+      for (let y = yStart + flowOffset; y < viewBottom + 90; y += 90) {
+        const cx = getCenterX(y) + laneOffset;
+        ctx.beginPath();
+        ctx.moveTo(cx, y);
+        ctx.lineTo(cx + rv.angleOffset * 34, y + 34);
+        ctx.stroke();
+      }
+    }
+
+    // Riverbank boulders & reeds outside the bridge corridor
+    for (let y = yStart + 40; y < viewBottom + 60; y += 110) {
+      if (Math.abs(y) < 110) continue;
+      const cx = getCenterX(y);
+      const side = hash2d(y + rv.widthPx) > 0.5 ? 1 : -1;
+      const bx = cx + side * (halfW + 14);
+      ctx.fillStyle = '#4B4843';
+      ctx.beginPath();
+      ctx.ellipse(bx, y, 12, 8, side * 0.4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Reeds tuft
+      ctx.fillStyle = '#3B4D36';
+      ctx.beginPath();
+      ctx.arc(cx - side * (halfW + 8), y + 18, 9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
 }
 
 function drawRailwayTrack(
@@ -287,7 +497,7 @@ function drawRailwayTrack(
   const clampedRight = viewRight + 40;
   const span = clampedRight - clampedLeft;
 
-  // Raised gravel ballast embankment (continuous circular ring line)
+  // Raised gravel ballast embankment
   ctx.fillStyle = '#22201E';
   ctx.fillRect(clampedLeft, -66, span, 132);
 
@@ -339,13 +549,170 @@ function drawRailwayTrack(
   }
 }
 
+function drawRailwayBridges(
+  ctx: CanvasRenderingContext2D,
+  rivers: RenderRiver[],
+  viewLeft: number,
+  viewRight: number
+) {
+  for (const rv of rivers) {
+    const bridgeHalf = rv.widthPx * 0.5 + 48;
+    if (rv.x + bridgeHalf + 60 < viewLeft || rv.x - bridgeHalf - 60 > viewRight) {
+      continue;
+    }
+
+    ctx.save();
+    ctx.translate(rv.x, 0);
+    const w = bridgeHalf * 2;
+
+    // Deep bridge shadow cast over flowing river water
+    ctx.fillStyle = 'rgba(8, 12, 16, 0.48)';
+    ctx.fillRect(-bridgeHalf + 12, -56, w, 144);
+
+    // Bridge deck surface (replaces gravel ballast across the river span)
+    ctx.fillStyle =
+      rv.bridgeStyle === 'stone'
+        ? '#4B4742'
+        : rv.bridgeStyle === 'trestle'
+          ? '#3E2E21'
+          : '#2B3035';
+    ctx.fillRect(-bridgeHalf, -58, w, 116);
+
+    // Timber bridge sleepers / cross-ties on deck
+    const tieStep = 22;
+    for (let x = -bridgeHalf + 14; x <= bridgeHalf - 14; x += tieStep) {
+      ctx.fillStyle = '#231C16';
+      ctx.fillRect(x - 4, -44, 9, 88);
+      ctx.fillStyle = '#4B3A2C';
+      ctx.fillRect(x - 3, -43, 7, 86);
+    }
+
+    // Inner steel guard rails (classic railway bridge safety check rails)
+    ctx.fillStyle = '#6D7378';
+    ctx.fillRect(-bridgeHalf, -22, w, 2.5);
+    ctx.fillRect(-bridgeHalf, 19.5, w, 2.5);
+
+    // Main running rails cleanly drawn on top of bridge deck
+    for (const ry of [-29, 29]) {
+      ctx.fillStyle = '#5C4A3D';
+      ctx.fillRect(-bridgeHalf, ry - 3, w, 6);
+      ctx.fillStyle = '#ABB2B8';
+      ctx.fillRect(-bridgeHalf, ry - 1.5, w, 3);
+    }
+
+    // Stone abutments at both ends of the bridge
+    ctx.fillStyle = '#5E5952';
+    ctx.strokeStyle = '#2A2724';
+    ctx.lineWidth = 2;
+    for (const endX of [-bridgeHalf - 16, bridgeHalf - 10]) {
+      ctx.fillRect(endX, -76, 26, 24);
+      ctx.strokeRect(endX, -76, 26, 24);
+      ctx.fillRect(endX, 52, 26, 24);
+      ctx.strokeRect(endX, 52, 26, 24);
+    }
+
+    // Bridge parapets / iron truss girders along north & south edges
+    if (rv.bridgeStyle === 'stone') {
+      ctx.fillStyle = '#6B655D';
+      ctx.fillRect(-bridgeHalf, -68, w, 12);
+      ctx.fillRect(-bridgeHalf, 56, w, 12);
+      ctx.strokeStyle = '#332F2B';
+      ctx.lineWidth = 2;
+      for (let sx = -bridgeHalf; sx <= bridgeHalf; sx += 36) {
+        ctx.strokeRect(sx, -68, 36, 12);
+        ctx.strokeRect(sx, 56, 36, 12);
+      }
+    } else if (rv.bridgeStyle === 'trestle') {
+      ctx.fillStyle = '#5A412D';
+      ctx.fillRect(-bridgeHalf, -64, w, 9);
+      ctx.fillRect(-bridgeHalf, 55, w, 9);
+      ctx.fillStyle = '#38271B';
+      for (let px = -bridgeHalf + 20; px <= bridgeHalf - 20; px += 46) {
+        ctx.fillRect(px - 6, -74, 12, 16);
+        ctx.fillRect(px - 6, 58, 12, 16);
+      }
+    } else {
+      // Riveted iron truss / steel plate girder bridge
+      ctx.fillStyle = rv.bridgeStyle === 'truss' ? '#4F575E' : '#3E464D';
+      ctx.fillRect(-bridgeHalf, -68, w, 13);
+      ctx.fillRect(-bridgeHalf, 55, w, 13);
+      ctx.strokeStyle = '#212529';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-bridgeHalf, -68, w, 13);
+      ctx.strokeRect(-bridgeHalf, 55, w, 13);
+
+      // Diagonal truss gusset plates & rivets
+      ctx.fillStyle = '#737D85';
+      for (let gx = -bridgeHalf + 24; gx <= bridgeHalf - 24; gx += 48) {
+        ctx.fillRect(gx - 5, -72, 10, 20);
+        ctx.fillRect(gx - 5, 52, 10, 20);
+      }
+    }
+
+    // Subtle river bridge nameplate sign
+    ctx.font = '600 11px "JetBrains Mono", monospace';
+    const label = `${rv.name.toUpperCase()} BRIDGE`;
+    const tw = ctx.measureText(label).width;
+    ctx.fillStyle = 'rgba(18, 17, 16, 0.82)';
+    roundRect(ctx, -tw * 0.5 - 10, 78, tw + 20, 20, 4);
+    ctx.fill();
+    ctx.fillStyle = '#A8D8E6';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, 0, 88.5);
+
+    ctx.restore();
+  }
+}
+
+function drawTelegraphLine(
+  ctx: CanvasRenderingContext2D,
+  viewLeft: number,
+  viewRight: number,
+  rivers: RenderRiver[]
+) {
+  const step = 280;
+  const first = Math.floor(viewLeft / step) * step;
+  const poleY = 92;
+
+  ctx.save();
+  // Thin sagging telegraph wires running parallel to the railway
+  ctx.strokeStyle = 'rgba(20, 18, 16, 0.55)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  for (let x = first; x <= viewRight + step; x += step) {
+    ctx.moveTo(x, poleY - 8);
+    ctx.quadraticCurveTo(x + step * 0.5, poleY + 4, x + step, poleY - 8);
+    ctx.moveTo(x, poleY + 8);
+    ctx.quadraticCurveTo(x + step * 0.5, poleY + 18, x + step, poleY + 8);
+  }
+  ctx.stroke();
+
+  // Wooden telegraph poles + crossarms (skip over open river water)
+  for (let x = first; x <= viewRight + step; x += step) {
+    if (rivers.some((rv) => Math.abs(x - rv.x) < rv.widthPx * 0.5 + 32)) {
+      continue;
+    }
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.fillRect(x + 2, poleY - 2, 18, 5);
+    ctx.fillStyle = '#4A3A2B';
+    ctx.fillRect(x - 2, poleY - 12, 4, 24);
+    ctx.fillStyle = '#2B221A';
+    ctx.beginPath();
+    ctx.arc(x, poleY, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 function drawMileposts(
   ctx: CanvasRenderingContext2D,
   viewLeft: number,
   viewRight: number,
-  loopCircumferenceMeters: number
+  loopCircumferenceMeters: number,
+  rivers: RenderRiver[]
 ) {
-  const stepPx = 100 * 16; // every 100 meters around the circular ring
+  const stepPx = 100 * 16; // every 100 meters
   const firstPost = Math.floor(viewLeft / stepPx) * stepPx;
   const lastPost = Math.ceil(viewRight / stepPx) * stepPx;
 
@@ -355,12 +722,15 @@ function drawMileposts(
   ctx.textBaseline = 'middle';
 
   for (let px = firstPost; px <= lastPost; px += stepPx) {
+    if (rivers.some((rv) => Math.abs(px - rv.x) < rv.widthPx * 0.5 + 65)) {
+      continue;
+    }
     const rawMeters = Math.round(px / 16);
     const wrapped =
       ((rawMeters % loopCircumferenceMeters) + loopCircumferenceMeters) %
       loopCircumferenceMeters;
     const isOrigin = wrapped === 0;
-    const label = isOrigin ? '0m · RING' : `${wrapped}m`;
+    const label = isOrigin ? '0m · LOOP' : `${wrapped}m`;
     const w = isOrigin ? 68 : 48;
 
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
@@ -382,46 +752,161 @@ function drawWastelandProps(
   ctx: CanvasRenderingContext2D,
   viewLeft: number,
   viewRight: number,
-  landmarks: RenderLandmark[]
+  landmarks: RenderLandmark[],
+  rivers: RenderRiver[]
 ) {
-  const chunkSize = 320;
+  const chunkSize = 260;
   const startChunk = Math.floor(viewLeft / chunkSize) - 1;
   const endChunk = Math.ceil(viewRight / chunkSize) + 1;
 
   for (let c = startChunk; c <= endChunk; c++) {
-    // Upper side & Lower side props
     for (const side of [-1, 1]) {
-      const seed = c * 131 + side * 41;
-      const rType = hash2d(seed);
-      const px = c * chunkSize + hash2d(seed + 7) * (chunkSize - 80) + 40;
-      const py = side * (115 + hash2d(seed + 13) * 210);
+      // Near band + Far band scenery to fill the larger zoomed-out view richly
+      for (const band of [0, 1]) {
+        const seed = c * 131 + side * 41 + band * 719;
+        const rType = hash2d(seed);
+        const px = c * chunkSize + hash2d(seed + 7) * (chunkSize - 50) + 25;
+        const py =
+          band === 0
+            ? side * (128 + hash2d(seed + 13) * 165)
+            : side * (310 + hash2d(seed + 17) * 230);
 
-      // Keep every upper station/town/warehouse siding clear of random props
-      if (
-        side === -1 &&
-        landmarks.some((lm) => Math.abs(px - lm.x) < (lm.kind === 'hopetown' ? 310 : 270))
-      ) {
-        continue;
-      }
+        // Keep station platforms clear
+        if (
+          side === -1 &&
+          py > -310 &&
+          landmarks.some(
+            (lm) =>
+              Math.abs(px - lm.x) <
+              (lm.kind === 'hopetown' || lm.kind === 'trainyard' ? 350 : 290)
+          )
+        ) {
+          continue;
+        }
+        // Keep river channels clear
+        if (
+          rivers.some(
+            (rv) => Math.abs(px - (rv.x + py * rv.angleOffset)) < rv.widthPx * 0.5 + 75
+          )
+        ) {
+          continue;
+        }
 
-      if (rType < 0.24) {
-        // Ruined brick depot foundation wall
-        drawRuinedWall(ctx, px, py, seed);
-      } else if (rType < 0.52) {
-        // Scorched dead pine / tree stump
-        drawDeadTree(ctx, px, py, seed);
-      } else if (rType < 0.72) {
-        // Blast crater
-        drawCrater(ctx, px, py, 24 + hash2d(seed + 29) * 28);
-      } else if (rType < 0.88) {
-        // Rusted derelict wagon / scrap hulk
-        drawScrapHulk(ctx, px, py, seed);
-      } else {
-        // Old railway semaphore signal post near track
-        drawSignalPost(ctx, px, side * 84, side);
+        if (rType < 0.22) {
+          drawPineCluster(ctx, px, py, seed);
+        } else if (rType < 0.38) {
+          drawDeadTree(ctx, px, py, seed);
+        } else if (rType < 0.54) {
+          drawRockOutcrop(ctx, px, py, seed);
+        } else if (rType < 0.68) {
+          drawRuinedWall(ctx, px, py, seed);
+        } else if (rType < 0.8) {
+          drawCrater(ctx, px, py, 24 + hash2d(seed + 29) * 28);
+        } else if (rType < 0.91) {
+          drawScrapHulk(ctx, px, py, seed);
+        } else if (band === 0) {
+          drawSignalPost(ctx, px, side * 84, side);
+        } else {
+          drawRustedSilo(ctx, px, py, seed);
+        }
       }
     }
   }
+}
+
+function drawPineCluster(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  seed: number
+) {
+  const count = 2 + Math.floor(hash2d(seed + 3) * 3);
+  ctx.save();
+  ctx.translate(x, y);
+  for (let i = 0; i < count; i++) {
+    const ox = (hash2d(seed + i * 19) - 0.5) * 44;
+    const oy = (hash2d(seed + i * 31) - 0.5) * 34;
+    const r = 15 + hash2d(seed + i * 7) * 14;
+    ctx.fillStyle = 'rgba(0,0,0,0.34)';
+    ctx.beginPath();
+    ctx.arc(ox + 4, oy + 5, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Dark evergreen foliage rings
+    ctx.fillStyle = '#223023';
+    ctx.beginPath();
+    ctx.arc(ox, oy, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#2E402E';
+    ctx.beginPath();
+    ctx.arc(ox - 2, oy - 2, r * 0.72, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#3E543D';
+    ctx.beginPath();
+    ctx.arc(ox - 3, oy - 3, r * 0.42, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawRockOutcrop(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  seed: number
+) {
+  const rx = 24 + hash2d(seed + 5) * 26;
+  const ry = 16 + hash2d(seed + 11) * 18;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate((hash2d(seed + 21) - 0.5) * 1.4);
+
+  ctx.fillStyle = 'rgba(0,0,0,0.38)';
+  ctx.beginPath();
+  ctx.ellipse(5, 6, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#47433E';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#5B564F';
+  ctx.beginPath();
+  ctx.ellipse(-rx * 0.18, -ry * 0.18, rx * 0.65, ry * 0.6, 0.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawRustedSilo(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  seed: number
+) {
+  const r = 20 + hash2d(seed + 6) * 12;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.beginPath();
+  ctx.arc(5, 6, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#513C32';
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#2B201A';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.fillStyle = '#3B2D26';
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
 
 function drawRuinedWall(
@@ -436,13 +921,11 @@ function drawRuinedWall(
   ctx.translate(x, y);
   ctx.rotate((hash2d(seed + 17) - 0.5) * 0.22);
 
-  // Floor concrete slab
   ctx.fillStyle = 'rgba(20, 18, 16, 0.55)';
   ctx.fillRect(-w * 0.5 + 4, -h * 0.5 + 4, w, h);
   ctx.fillStyle = '#383430';
   ctx.fillRect(-w * 0.5, -h * 0.5, w, h);
 
-  // Broken masonry walls
   ctx.strokeStyle = '#5B463B';
   ctx.lineWidth = 7;
   ctx.beginPath();
@@ -452,7 +935,6 @@ function drawRuinedWall(
   ctx.lineTo(w * 0.45, h * 0.15);
   ctx.stroke();
 
-  // Rubble chunks
   ctx.fillStyle = '#4A3C35';
   ctx.fillRect(-w * 0.2, -h * 0.1, 10, 8);
   ctx.fillRect(w * 0.12, h * 0.18, 12, 7);
@@ -469,13 +951,11 @@ function drawDeadTree(
   ctx.save();
   ctx.translate(x, y);
 
-  // Shadow
   ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
   ctx.beginPath();
   ctx.arc(5, 6, radius * 0.9, 0, Math.PI * 2);
   ctx.fill();
 
-  // Skeletal dark branches radiating from trunk
   ctx.strokeStyle = '#241F1B';
   ctx.lineWidth = 3;
   const branches = 5 + Math.floor(hash2d(seed + 8) * 3);
@@ -488,7 +968,6 @@ function drawDeadTree(
     ctx.stroke();
   }
 
-  // Charred trunk core
   ctx.fillStyle = '#3C3128';
   ctx.beginPath();
   ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
@@ -534,7 +1013,6 @@ function drawScrapHulk(
   ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
   ctx.fillRect(-30, -13, 66, 32);
 
-  // Rusted boxcar / truck chassis
   ctx.fillStyle = '#533B30';
   ctx.fillRect(-32, -16, 64, 30);
   ctx.fillStyle = '#3D2C24';
@@ -543,7 +1021,6 @@ function drawScrapHulk(
   ctx.lineWidth = 2;
   ctx.strokeRect(-32, -16, 64, 30);
 
-  // Roof ribs
   ctx.fillStyle = 'rgba(20, 15, 12, 0.45)';
   for (let rx = -22; rx <= 22; rx += 11) {
     ctx.fillRect(rx, -15, 2, 28);
@@ -565,7 +1042,6 @@ function drawSignalPost(
   ctx.fillRect(-5, -5, 10, 10);
   ctx.fillStyle = '#8F3A32';
   ctx.fillRect(-2, side > 0 ? -18 : 2, 4, 16);
-  // Dim amber signal lamp
   ctx.fillStyle = '#D98626';
   ctx.beginPath();
   ctx.arc(0, 0, 3, 0, Math.PI * 2);
@@ -614,16 +1090,13 @@ function drawObstacles(
     ctx.save();
     ctx.translate(obs.x, obs.y);
 
-    // Shadow
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
     ctx.fillRect(-obs.width / 2 + 4, -obs.height / 2 + 5, obs.width, obs.height);
 
     if (obs.kind === 'barricade') {
-      // Heavy timber & barbed scrap barricade spanning the track
       ctx.fillStyle = obs.hitFlash > 0 ? '#D99E66' : '#4E3A2B';
       ctx.fillRect(-obs.width / 2, -obs.height / 2, obs.width, obs.height);
 
-      // Diagonal hazard steel braces
       ctx.strokeStyle = '#7C583C';
       ctx.lineWidth = 4;
       ctx.strokeRect(-obs.width / 2 + 2, -obs.height / 2 + 2, obs.width - 4, obs.height - 4);
@@ -637,7 +1110,6 @@ function drawObstacles(
       ctx.lineTo(-obs.width / 2 + 4, obs.height / 2 - 6);
       ctx.stroke();
 
-      // Metal spikes facing incoming train
       ctx.fillStyle = '#8F969C';
       for (let sy = -obs.height / 2 + 8; sy <= obs.height / 2 - 8; sy += 14) {
         ctx.beginPath();
@@ -648,20 +1120,17 @@ function drawObstacles(
         ctx.fill();
       }
     } else {
-      // Wasteland Supply Crate (shoot for bonus coins + minor hull salvage)
       ctx.fillStyle = obs.hitFlash > 0 ? '#FFE29E' : '#73532B';
       ctx.fillRect(-obs.width / 2, -obs.height / 2, obs.width, obs.height);
       ctx.strokeStyle = '#E89020';
       ctx.lineWidth = 2.5;
       ctx.strokeRect(-obs.width / 2 + 1, -obs.height / 2 + 1, obs.width - 2, obs.height - 2);
 
-      // Cross emblem
       ctx.fillStyle = '#F2C14E';
       ctx.fillRect(-6, -2, 12, 4);
       ctx.fillRect(-2, -6, 4, 12);
     }
 
-    // Health bar if damaged
     if (obs.hp < obs.maxHp) {
       const ratio = Math.max(0, obs.hp / obs.maxHp);
       ctx.fillStyle = 'rgba(0,0,0,0.7)';
@@ -685,25 +1154,21 @@ function drawCoins(
     ctx.save();
     ctx.translate(c.x, c.y);
 
-    // Subtle warm glow
     ctx.fillStyle = 'rgba(242, 184, 48, 0.24)';
     ctx.beginPath();
     ctx.arc(0, 0, r * 1.8, 0, Math.PI * 2);
     ctx.fill();
 
-    // Brass coin body
     ctx.fillStyle = '#D6891B';
     ctx.beginPath();
     ctx.arc(0, 0, r, 0, Math.PI * 2);
     ctx.fill();
 
-    // Bright inner rim
     ctx.fillStyle = '#F7C95C';
     ctx.beginPath();
     ctx.arc(-0.7, -0.7, r * 0.72, 0, Math.PI * 2);
     ctx.fill();
 
-    // Specular notch
     ctx.fillStyle = '#FFF3C4';
     ctx.fillRect(-1.2, -r * 0.45, 2.4, r * 0.9);
     ctx.restore();
@@ -720,7 +1185,6 @@ function drawZombies(ctx: CanvasRenderingContext2D, zombies: RenderZombie[]) {
     const armReach =
       z.radius * 0.85 + Math.sin(z.walkPhase * 1.2) * 3 + z.attackSwing * 7;
 
-    // Ground shadow
     ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
     ctx.beginPath();
     ctx.ellipse(-2, 4, z.radius * 1.05, z.radius * 0.85, 0, 0, Math.PI * 2);
@@ -753,7 +1217,6 @@ function drawZombies(ctx: CanvasRenderingContext2D, zombies: RenderZombie[]) {
       clothColor = '#D9CBB4';
     }
 
-    // Outstretched zombie arms
     ctx.strokeStyle = skinColor;
     ctx.lineWidth = z.kind === 'boss' ? 9 : z.kind === 'brute' ? 6 : 4;
     ctx.lineCap = 'round';
@@ -764,45 +1227,26 @@ function drawZombies(ctx: CanvasRenderingContext2D, zombies: RenderZombie[]) {
     ctx.lineTo(armReach, z.radius * 0.42 - wobble * 0.5);
     ctx.stroke();
 
-    // Torso / Shoulders
     ctx.fillStyle = clothColor;
     ctx.beginPath();
     ctx.ellipse(0, 0, z.radius * 0.72, z.radius * 0.96, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Brute & Boss welded scrap shoulder armor
     if (z.kind === 'brute' || z.kind === 'boss') {
       ctx.fillStyle = z.hitFlash > 0 ? '#E8D9C0' : '#575B5E';
       ctx.strokeStyle = '#232527';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.ellipse(
-        -1,
-        -z.radius * 0.68,
-        z.radius * 0.42,
-        z.radius * 0.34,
-        0.3,
-        0,
-        Math.PI * 2
-      );
+      ctx.ellipse(-1, -z.radius * 0.68, z.radius * 0.42, z.radius * 0.34, 0.3, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
       ctx.beginPath();
-      ctx.ellipse(
-        -1,
-        z.radius * 0.68,
-        z.radius * 0.42,
-        z.radius * 0.34,
-        -0.3,
-        0,
-        Math.PI * 2
-      );
+      ctx.ellipse(-1, z.radius * 0.68, z.radius * 0.42, z.radius * 0.34, -0.3, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
 
-    // Spitter glowing acid sacs on back
     if (z.kind === 'spitter') {
       ctx.fillStyle = '#9BE83B';
       ctx.beginPath();
@@ -811,13 +1255,11 @@ function drawZombies(ctx: CanvasRenderingContext2D, zombies: RenderZombie[]) {
       ctx.fill();
     }
 
-    // Head
     ctx.fillStyle = skinColor;
     ctx.beginPath();
     ctx.arc(z.radius * 0.24, wobble * 0.25, z.radius * 0.52, 0, Math.PI * 2);
     ctx.fill();
 
-    // Glowing eyes
     ctx.fillStyle = eyeColor;
     const eyeX = z.radius * 0.55;
     const eyeSpread = z.radius * 0.22;
@@ -828,7 +1270,6 @@ function drawZombies(ctx: CanvasRenderingContext2D, zombies: RenderZombie[]) {
 
     ctx.restore();
 
-    // Compact health bar only when damaged (non-boss; boss has top HUD bar too)
     if (z.hp < z.maxHp) {
       const barW = Math.max(24, z.radius * 2.1);
       const ratio = Math.max(0, z.hp / z.maxHp);
@@ -841,14 +1282,273 @@ function drawZombies(ctx: CanvasRenderingContext2D, zombies: RenderZombie[]) {
 }
 
 /**
- * Draws a richly detailed top-down LB&SCR E2 Class 0-6-0T Tank Locomotive facing +X.
- * Proportions: total length ~166px (-83 to +83), body width ~68px (-34 to +34).
+ * Draws the entire train consist: coupled cargo wagons (behind), optional Caledonian 812 coal tender,
+ * and the active armored locomotive (E2, E1 gray, Caledonian 812, or GWR Pannier Tank).
  */
-function drawE2Locomotive(
+function drawTrainConsist(
   ctx: CanvasRenderingContext2D,
   train: RenderTrain,
   time: number
 ) {
+  const loco = LOCOMOTIVES[train.locomotiveId];
+  let tailAttachX = train.x - 86;
+
+  // 1. Optional coupled 6-wheel Coal Tender for Caledonian 812 Class
+  if (loco.hasTender) {
+    const tenderCenterX = tailAttachX - 48;
+    drawCaledonianTender(ctx, tenderCenterX, train.y, train.wheelPhase, train.hitFlash);
+    tailAttachX = tenderCenterX - 46;
+  }
+
+  // 2. Dynamic Coupled Freight Cars (1 car per active cargo contract!)
+  const carLength = 104;
+  const carGap = 16;
+  for (let i = 0; i < train.cargoCars.length; i++) {
+    const car = train.cargoCars[i];
+    const swayY =
+      Math.abs(train.vx) > 12
+        ? Math.sin(train.wheelPhase * 0.7 - i * 1.3) * 1.15
+        : 0;
+    const carCenterX = tailAttachX - carGap * 0.5 - carLength * 0.5;
+    // Draw steel coupling drawbar & chains linking to car/locomotive ahead
+    drawCouplerLink(ctx, tailAttachX + 4, carCenterX + carLength * 0.5 - 2, swayY * 0.5);
+    drawCargoCar(ctx, carCenterX, train.y + swayY, car, train.upgrades.boilerArmor, i);
+    tailAttachX = carCenterX - carLength * 0.5 - carGap * 0.5;
+  }
+
+  // 3. Lead Locomotive with all 9 armored upgrades
+  drawLeadLocomotive(ctx, train, time);
+}
+
+function drawCouplerLink(
+  ctx: CanvasRenderingContext2D,
+  frontX: number,
+  rearX: number,
+  midY: number
+) {
+  ctx.save();
+  ctx.strokeStyle = '#1E2023';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(frontX, 0);
+  ctx.lineTo(rearX, midY);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#757C82';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(frontX, 0);
+  ctx.lineTo(rearX, midY);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawCaledonianTender(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  wheelPhase: number,
+  hitFlash: number
+) {
+  ctx.save();
+  ctx.translate(x, y);
+
+  // Coupler bar to 812 cab
+  drawCouplerLink(ctx, 48, 36, 0);
+
+  // Drop shadow
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
+  roundRect(ctx, -44, -31, 90, 68, 5);
+  ctx.fill();
+
+  // Rear crimson buffer beam + buffers
+  ctx.fillStyle = '#9B2E29';
+  ctx.fillRect(-45, -30, 7, 60);
+  drawBuffer(ctx, -47, -20, -1);
+  drawBuffer(ctx, -47, 20, -1);
+
+  // Steel running frame
+  ctx.fillStyle = '#202326';
+  roundRect(ctx, -40, -30, 82, 60, 3);
+  ctx.fill();
+
+  // Subtle axle wheel caps peeking out
+  const wJitter = Math.sin(wheelPhase) * 1.2;
+  ctx.fillStyle = '#6B7278';
+  for (const wx of [-24, 0, 24]) {
+    ctx.fillRect(wx - 4, -32 + wJitter * 0.2, 8, 3);
+    ctx.fillRect(wx - 4, 29 - wJitter * 0.2, 8, 3);
+  }
+
+  // Caledonian Royal Blue tender tank walls
+  ctx.fillStyle = hitFlash > 0 ? '#7CA6DB' : '#2C5C96';
+  roundRect(ctx, -38, -28, 76, 56, 3);
+  ctx.fill();
+  ctx.strokeStyle = '#E8C468';
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(-35, -25, 70, 50);
+
+  // Deep coal trough piled high with anthracite coal
+  ctx.fillStyle = '#151618';
+  ctx.fillRect(-30, -20, 60, 40);
+  const lumps = [
+    [-20, -11], [-8, -14], [6, -12], [19, -9],
+    [-22, 2], [-10, 0], [3, -2], [17, 4],
+    [-16, 12], [-2, 13], [12, 11], [22, 13],
+  ];
+  for (const [cx, cy] of lumps) {
+    ctx.fillStyle = '#2D3034';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 5.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function drawCargoCar(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  car: RenderCargoCar,
+  armorLevel: number,
+  index: number
+) {
+  ctx.save();
+  ctx.translate(x, y);
+
+  // Shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.46)';
+  roundRect(ctx, -50, -29, 104, 64, 5);
+  ctx.fill();
+
+  // Front & rear buffers
+  ctx.fillStyle = '#52342C';
+  ctx.fillRect(-53, -28, 6, 56);
+  ctx.fillRect(47, -28, 6, 56);
+  drawBuffer(ctx, -55, -19, -1);
+  drawBuffer(ctx, -55, 19, -1);
+  drawBuffer(ctx, 55, -19, 1);
+  drawBuffer(ctx, 55, 19, 1);
+
+  // Heavy wooden flatbed wagon frame
+  ctx.fillStyle = '#33281E';
+  roundRect(ctx, -49, -28, 98, 56, 3);
+  ctx.fill();
+  ctx.strokeStyle = '#1C1611';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Planked timber deck
+  ctx.strokeStyle = 'rgba(20, 15, 11, 0.5)';
+  ctx.lineWidth = 1;
+  for (let px = -42; px <= 42; px += 12) {
+    ctx.beginPath();
+    ctx.moveTo(px, -26);
+    ctx.lineTo(px, 26);
+    ctx.stroke();
+  }
+
+  // Optional side steel armor rails when boilerArmor >= 2
+  if (armorLevel >= 2) {
+    ctx.fillStyle = '#4B5056';
+    ctx.fillRect(-46, -30, 92, 4);
+    ctx.fillRect(-46, 26, 92, 4);
+  }
+
+  const nameLower = car.goodsName.toLowerCase();
+  if (car.fromHopeTown || nameLower.includes('relief') || nameLower.includes('medical') || nameLower.includes('herb')) {
+    // HopeTown / Medical Relief Wagon — white/teal strapped relief crates with green cross
+    for (const cx of [-26, 6]) {
+      ctx.fillStyle = '#D2D6D0';
+      ctx.fillRect(cx - 14, -20, 28, 40);
+      ctx.strokeStyle = '#3B6E6A';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(cx - 14, -20, 28, 40);
+      ctx.fillStyle = '#3C9A6E';
+      ctx.fillRect(cx - 6, -2.5, 12, 5);
+      ctx.fillRect(cx - 2.5, -6, 5, 12);
+    }
+  } else if (nameLower.includes('timber')) {
+    // Milled timber logs strapped down with iron chains
+    for (let ly = -18; ly <= 14; ly += 8) {
+      ctx.fillStyle = ly % 16 === 0 ? '#8C6239' : '#734E2B';
+      ctx.fillRect(-42, ly, 84, 6.5);
+    }
+    ctx.fillStyle = '#26292C';
+    ctx.fillRect(-24, -21, 4, 42);
+    ctx.fillRect(20, -21, 4, 42);
+  } else if (nameLower.includes('coal') || nameLower.includes('ingot')) {
+    // Coal / Iron Ingot Hopper Car
+    ctx.fillStyle = '#252629';
+    ctx.fillRect(-42, -22, 84, 44);
+    ctx.fillStyle = nameLower.includes('ingot') ? '#7B848C' : '#18191B';
+    ctx.fillRect(-38, -18, 76, 36);
+    for (let i = 0; i < 8; i++) {
+      ctx.fillStyle = nameLower.includes('ingot') ? '#9EA7AF' : '#323438';
+      ctx.fillRect(-34 + (i % 4) * 18, i < 4 ? -14 : 3, 14, 11);
+    }
+  } else if (nameLower.includes('water') || nameLower.includes('oil') || nameLower.includes('cask')) {
+    // Barrel / Tanker Cask Flatbed
+    const barrelColor = nameLower.includes('oil') ? '#383A3E' : '#3C6478';
+    for (const bx of [-30, -10, 10, 30]) {
+      for (const by of [-11, 11]) {
+        ctx.fillStyle = barrelColor;
+        ctx.beginPath();
+        ctx.arc(bx, by, 8.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#C89947';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+    }
+  } else {
+    // Canvas-tarped Freight Crates & Brass Cargo Boxes
+    ctx.fillStyle = index % 2 === 0 ? '#6E5A3E' : '#5E4B3B';
+    roundRect(ctx, -40, -21, 80, 42, 4);
+    ctx.fill();
+    ctx.strokeStyle = '#33281E';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    // Rope lashings across tarp
+    ctx.strokeStyle = '#D9B872';
+    ctx.lineWidth = 1.4;
+    for (const rx of [-22, 0, 22]) {
+      ctx.beginPath();
+      ctx.moveTo(rx, -21);
+      ctx.lineTo(rx, 21);
+      ctx.stroke();
+    }
+  }
+
+  // Compact destination stenciled tag on car side
+  ctx.font = '700 9px "JetBrains Mono", monospace';
+  ctx.fillStyle = 'rgba(20, 18, 16, 0.78)';
+  const tag = car.destinationName.split(' ')[0].toUpperCase();
+  const tw = ctx.measureText(tag).width + 10;
+  ctx.fillRect(-tw * 0.5, -39, tw, 13);
+  ctx.fillStyle = car.fromHopeTown ? '#82ECE4' : '#F5BE49';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(tag, 0, -32.2);
+
+  ctx.restore();
+}
+
+/**
+ * Draws the player's active locomotive (E2, E1 Gray, Caledonian 812, or GWR Pannier Tank)
+ * plus all 9 armored dreadnought visual upgrades!
+ */
+function drawLeadLocomotive(
+  ctx: CanvasRenderingContext2D,
+  train: RenderTrain,
+  time: number
+) {
+  const loco = LOCOMOTIVES[train.locomotiveId];
+  const isE1 = train.locomotiveId === 'e1';
+  const is812 = train.locomotiveId === 'caledonian_812';
+  const isPannier = train.locomotiveId === 'pannier_tank';
+
   ctx.save();
   ctx.translate(train.x, train.y);
 
@@ -872,7 +1572,7 @@ function drawE2Locomotive(
 
   // Twin warm headlamp light cones projecting down the track (+X)
   ctx.save();
-  const beamLen = 330 + train.upgrades.steamBoiler * 22;
+  const beamLen = 360 + train.upgrades.steamBoiler * 26;
   const beamGrad = ctx.createLinearGradient(74, 0, 74 + beamLen, 0);
   beamGrad.addColorStop(0, 'rgba(255, 214, 130, 0.34)');
   beamGrad.addColorStop(0.55, 'rgba(255, 196, 105, 0.11)');
@@ -880,143 +1580,179 @@ function drawE2Locomotive(
   ctx.fillStyle = beamGrad;
   ctx.beginPath();
   ctx.moveTo(74, -15);
-  ctx.lineTo(74 + beamLen, -125);
-  ctx.lineTo(74 + beamLen, 125);
+  ctx.lineTo(74 + beamLen, -135);
+  ctx.lineTo(74 + beamLen, 135);
   ctx.lineTo(74, 15);
   ctx.closePath();
   ctx.fill();
   ctx.restore();
 
+  // Active Flamethrower Sponson Cones (under/beside hull)
+  if (train.upgrades.flameSponsons > 0 && train.flameActiveTimer > 0) {
+    drawFlameCones(ctx, train.upgrades.flameSponsons, time);
+  }
+
   // Locomotive grounded drop shadow
   ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
-  roundRect(ctx, -84, -34, 174, 78, 8);
+  roundRect(ctx, -84, -36, 176, 82, 8);
   ctx.fill();
 
-  // Subtle oscillating 0-6-0 coupling rods peeking beneath side running boards
+  // Oscillating 0-6-0 coupling rods peeking beneath side running boards
   const rodOffset = Math.cos(train.wheelPhase) * 6;
   ctx.fillStyle = '#757B80';
   ctx.fillRect(-44 + rodOffset, -37, 94, 3);
   ctx.fillRect(-44 - rodOffset, 34, 94, 3);
 
-  // Rear Buffer Beam (classic LB&SCR crimson red)
-  ctx.fillStyle = '#9B2E29';
+  // Saw-Skirt & Iron Cage (reactiveSpikes upgrade — under/outer perimeter!)
+  if (train.upgrades.reactiveSpikes > 0) {
+    drawReactiveSawSkirt(ctx, train.upgrades.reactiveSpikes, time);
+  }
+
+  // Rear & Front Buffer Beams
+  ctx.fillStyle = isE1 ? '#6E2724' : '#9B2E29';
   ctx.fillRect(-84, -32, 8, 64);
-  // Rear iron buffers
   drawBuffer(ctx, -86, -21, -1);
   drawBuffer(ctx, -86, 21, -1);
 
-  // Front Buffer Beam (crimson red)
   ctx.fillStyle = '#B3352F';
   ctx.fillRect(74, -33, 9, 66);
   drawBuffer(ctx, 85, -21, 1);
   drawBuffer(ctx, 85, 21, 1);
-  // Front iron coupling hook
   ctx.fillStyle = '#36383B';
   ctx.fillRect(83, -3, 7, 6);
 
-  // Spiked Steel Ram Plow / Cowcatcher (if upgraded)
+  // Spiked Steel Ram Plow / Cowcatcher
   if (train.upgrades.ramPlow > 0) {
     drawRamPlow(ctx, train.upgrades.ramPlow);
   }
 
-  // Full-length weathered black steel running plate (footplate)
+  // Full-length steel running plate (footplate)
   ctx.fillStyle = '#232527';
   roundRect(ctx, -78, -33, 154, 66, 4);
   ctx.fill();
-  ctx.strokeStyle = '#3F4347';
-  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = is812 ? '#B3352F' : '#3F4347';
+  ctx.lineWidth = 1.6;
   ctx.stroke();
 
-  // ---- ICONIC E2 CLASS EXTENDED SIDE WATER TANKS ----
-  // The defining silhouette of an E2 0-6-0T: long boxy side tanks flanking the boiler!
-  const tankColor = train.hitFlash > 0 ? '#86B8BF' : '#356E76';
-  const tankDark = train.hitFlash > 0 ? '#65989F' : '#254F56';
-  const tankHighlight = '#4D8E96';
+  const primary = train.hitFlash > 0 ? '#A9C8CC' : loco.primaryColor;
+  const secondary = train.hitFlash > 0 ? '#7EA3A8' : loco.secondaryColor;
+  const trim = loco.trimColor;
 
-  // Port (top) water tank & Starboard (bottom) water tank
-  for (const side of [-1, 1]) {
-    const ty = side < 0 ? -31 : 14;
-    ctx.fillStyle = tankColor;
-    ctx.fillRect(-20, ty, 74, 17);
+  // ---- BODYWORK BY LOCOMOTIVE CLASS ----
+  if (!is812) {
+    // Tank Locomotives: E2 (long side tanks), E1 (compact gray side tanks), Pannier (elevated boxed pannier tanks)
+    const tankStartX = isE1 ? -14 : isPannier ? -18 : -20;
+    const tankLen = isE1 ? 60 : isPannier ? 66 : 74;
+    const tankW = isPannier ? 19 : 17;
 
-    // Subtle weathered panel shading
-    ctx.fillStyle = tankDark;
-    ctx.fillRect(-20, side < 0 ? ty : ty + 12, 74, 5);
+    for (const side of [-1, 1]) {
+      const ty = side < 0 ? -31 : 31 - tankW;
+      ctx.fillStyle = primary;
+      ctx.fillRect(tankStartX, ty, tankLen, tankW);
 
-    // Classic faded cream/gold railway lining stripe
-    ctx.strokeStyle = 'rgba(232, 198, 128, 0.52)';
-    ctx.lineWidth = 1.2;
-    ctx.strokeRect(-18, ty + 2, 70, 13);
+      // Shaded outer panel
+      ctx.fillStyle = secondary;
+      ctx.fillRect(tankStartX, side < 0 ? ty : ty + tankW - 5, tankLen, 5);
 
-    // Brass water tank filler hatch
-    ctx.fillStyle = '#2B2E30';
-    ctx.fillRect(28, ty + 4, 14, 9);
-    ctx.fillStyle = '#C49645';
-    ctx.fillRect(30, ty + 5.5, 10, 6);
+      // Livery lining stripe
+      ctx.strokeStyle = trim;
+      ctx.globalAlpha = 0.65;
+      ctx.lineWidth = 1.3;
+      ctx.strokeRect(tankStartX + 2, ty + 2, tankLen - 4, tankW - 4);
+      ctx.globalAlpha = 1;
 
-    // Top specular edge
-    ctx.fillStyle = tankHighlight;
-    ctx.fillRect(-20, side < 0 ? ty + 14 : ty, 74, 2);
+      // Water filler hatch
+      ctx.fillStyle = '#26292B';
+      ctx.fillRect(tankStartX + tankLen - 22, ty + 4, 13, 9);
+      ctx.fillStyle = trim;
+      ctx.fillRect(tankStartX + tankLen - 20, ty + 5.5, 9, 6);
+
+      // Pannier Tank extra top handrail & reinforcement straps
+      if (isPannier) {
+        ctx.fillStyle = '#182A1E';
+        ctx.fillRect(tankStartX + 12, ty + 1, 3, tankW - 2);
+        ctx.fillRect(tankStartX + 36, ty + 1, 3, tankW - 2);
+      }
+    }
+  } else {
+    // Caledonian 812 Class: Open royal-blue splasher arches flanking sleek tender-engine boiler!
+    for (const side of [-1, 1]) {
+      const sy = side < 0 ? -30 : 21;
+      ctx.fillStyle = primary;
+      roundRect(ctx, -16, sy, 62, 9, 3);
+      ctx.fill();
+      ctx.strokeStyle = trim;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
   }
 
   // ---- CYLINDRICAL BOILER & DARK IRON SMOKEBOX ----
-  // Boiler barrel (between the extended E2 side tanks)
-  const boilerGrad = ctx.createLinearGradient(0, -17, 0, 17);
-  boilerGrad.addColorStop(0, '#224950');
-  boilerGrad.addColorStop(0.45, '#468891');
-  boilerGrad.addColorStop(0.65, '#356E76');
-  boilerGrad.addColorStop(1, '#1C3C42');
-  ctx.fillStyle = train.hitFlash > 0 ? '#97C7CE' : boilerGrad;
-  ctx.fillRect(-24, -15.5, 72, 31);
+  const boilerW = is812 ? 36 : 31;
+  const boilerGrad = ctx.createLinearGradient(0, -boilerW * 0.5, 0, boilerW * 0.5);
+  boilerGrad.addColorStop(0, secondary);
+  boilerGrad.addColorStop(0.45, primary);
+  boilerGrad.addColorStop(1, '#1A1E22');
+  ctx.fillStyle = train.hitFlash > 0 ? '#A9C8CC' : boilerGrad;
+  ctx.fillRect(-24, -boilerW * 0.5, 72, boilerW);
 
-  // Brass boiler strap bands
-  ctx.fillStyle = '#C89947';
-  ctx.fillRect(10, -15.5, 3, 31);
-  ctx.fillRect(38, -15.5, 3, 31);
+  // Boiler strap bands
+  ctx.fillStyle = trim;
+  ctx.fillRect(4, -boilerW * 0.5, 3, boilerW);
+  ctx.fillRect(24, -boilerW * 0.5, 3, boilerW);
+  ctx.fillRect(40, -boilerW * 0.5, 3, boilerW);
 
-  // Forward Black Iron Smokebox (cylindrical saddle ahead of tanks)
+  // Forward Black Iron Smokebox
   const smokeGrad = ctx.createLinearGradient(0, -18, 0, 18);
   smokeGrad.addColorStop(0, '#1B1D1F');
   smokeGrad.addColorStop(0.45, '#3C4045');
   smokeGrad.addColorStop(1, '#151719');
   ctx.fillStyle = smokeGrad;
-  roundRect(ctx, 44, -17, 30, 34, 4);
+  roundRect(ctx, 44, -17.5, 30, 35, 4);
   ctx.fill();
   ctx.strokeStyle = '#4B5056';
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  // Front curved smokebox door boss & brass dart handles
+  // Smokebox nose boss
   ctx.fillStyle = '#2A2D30';
   ctx.beginPath();
   ctx.ellipse(74, 0, 4.5, 12, 0, -Math.PI / 2, Math.PI / 2);
   ctx.fill();
 
-  // Central E2 Steam Dome (prominent brass-capped dome on boiler top)
+  // Central Steam Dome (GWR Pannier gets iconic polished brass safety-valve bonnet!)
   ctx.fillStyle = 'rgba(0,0,0,0.4)';
   ctx.beginPath();
   ctx.arc(24, 2, 10.5, 0, Math.PI * 2);
   ctx.fill();
-  const domeGrad = ctx.createRadialGradient(22, -2, 2, 24, 0, 10);
-  domeGrad.addColorStop(0, '#6CAEB5');
-  domeGrad.addColorStop(0.65, '#346B73');
-  domeGrad.addColorStop(1, '#1C3C42');
-  ctx.fillStyle = domeGrad;
+  if (isPannier) {
+    const brassGrad = ctx.createRadialGradient(22, -2, 2, 24, 0, 10);
+    brassGrad.addColorStop(0, '#FFE499');
+    brassGrad.addColorStop(0.6, '#C9963B');
+    brassGrad.addColorStop(1, '#6E4C1B');
+    ctx.fillStyle = brassGrad;
+  } else {
+    const domeGrad = ctx.createRadialGradient(22, -2, 2, 24, 0, 10);
+    domeGrad.addColorStop(0, '#B2BEC6');
+    domeGrad.addColorStop(0.5, primary);
+    domeGrad.addColorStop(1, secondary);
+    ctx.fillStyle = domeGrad;
+  }
   ctx.beginPath();
   ctx.arc(24, 0, 9.5, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#C89947';
+  ctx.strokeStyle = trim;
   ctx.lineWidth = 1.4;
   ctx.stroke();
 
-  // Brass safety valves behind dome
+  // Brass safety valves
   ctx.fillStyle = '#D9A74E';
   ctx.beginPath();
   ctx.arc(4, -3.5, 3, 0, Math.PI * 2);
   ctx.arc(4, 3.5, 3, 0, Math.PI * 2);
   ctx.fill();
 
-  // Tall Smokebox Chimney Stack (top-down ring + glowing ember interior)
+  // Tall Smokebox Chimney Stack
   ctx.fillStyle = 'rgba(0,0,0,0.5)';
   ctx.beginPath();
   ctx.arc(59, 3, 10, 0, Math.PI * 2);
@@ -1025,13 +1761,11 @@ function drawE2Locomotive(
   ctx.beginPath();
   ctx.arc(58, 0, 9.5, 0, Math.PI * 2);
   ctx.fill();
-  // Copper/Brass chimney lip
-  ctx.strokeStyle = '#C99645';
+  ctx.strokeStyle = trim;
   ctx.lineWidth = 2.4;
   ctx.beginPath();
   ctx.arc(58, 0, 8.2, 0, Math.PI * 2);
   ctx.stroke();
-  // Deep chimney bore with glowing firebox embers
   ctx.fillStyle = '#0F1012';
   ctx.beginPath();
   ctx.arc(58, 0, 5.4, 0, Math.PI * 2);
@@ -1042,51 +1776,49 @@ function drawE2Locomotive(
   ctx.arc(58, 0, 3.2, 0, Math.PI * 2);
   ctx.fill();
 
-  // Front Headlamp housing on smokebox front
+  // Front Headlamp housing
   ctx.fillStyle = '#2B2D30';
   ctx.fillRect(72, -5.5, 6, 11);
   ctx.fillStyle = '#FFE39E';
   ctx.fillRect(76.5, -4, 2.5, 8);
 
-  // ---- E2 CAB & REAR COAL BUNKER ----
-  // Coal Bunker (back section -76 to -52)
-  ctx.fillStyle = '#264E54';
-  ctx.fillRect(-76, -28, 25, 56);
-  ctx.fillStyle = '#18191B';
-  ctx.fillRect(-73, -23, 19, 46);
-  // Coal lumps inside bunker
-  const coalPositions = [
-    [-69, -17],
-    [-62, -12],
-    [-68, -4],
-    [-60, 2],
-    [-69, 9],
-    [-61, 15],
-    [-66, 18],
-  ];
-  for (const [cx, cy] of coalPositions) {
-    ctx.fillStyle = '#2D2E30';
-    ctx.beginPath();
-    ctx.arc(cx, cy, 4.2, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  // If steam boiler is upgraded, faint glowing hot coals in bunker
-  if (train.upgrades.steamBoiler >= 2) {
-    ctx.fillStyle = `rgba(245, 130, 35, ${0.35 + Math.sin(time * 9) * 0.15})`;
-    ctx.beginPath();
-    ctx.arc(-64, 0, 7, 0, Math.PI * 2);
-    ctx.fill();
+  // ---- CAB & REAR BUNKER ----
+  if (!is812) {
+    // Tank engine rear coal bunker (-76 to -52)
+    ctx.fillStyle = secondary;
+    ctx.fillRect(-76, -28, 25, 56);
+    ctx.fillStyle = '#18191B';
+    ctx.fillRect(-73, -23, 19, 46);
+    const coalPositions = [
+      [-69, -17], [-62, -12], [-68, -4], [-60, 2], [-69, 9], [-61, 15], [-66, 18],
+    ];
+    for (const [cx, cy] of coalPositions) {
+      ctx.fillStyle = '#2D2E30';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (train.upgrades.steamBoiler >= 2) {
+      ctx.fillStyle = `rgba(245, 130, 35, ${0.35 + Math.sin(time * 9) * 0.15})`;
+      ctx.beginPath();
+      ctx.arc(-64, 0, 7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    // Caledonian 812 rear footplate walkway connecting to tender
+    ctx.fillStyle = '#2B2E32';
+    ctx.fillRect(-78, -24, 26, 48);
   }
 
-  // Glowing Firebox warmth spilling beneath cab front
+  // Firebox glow
   const fireboxAlpha = 0.35 + Math.sin(time * 12) * 0.1;
   ctx.fillStyle = `rgba(248, 140, 36, ${fireboxAlpha})`;
   ctx.fillRect(-24, -14, 7, 28);
 
-  // E2 Cab Roof (-52 to -16)
+  // Cab Roof (-53 to -16)
   const roofGrad = ctx.createLinearGradient(0, -30, 0, 30);
   roofGrad.addColorStop(0, '#2B2E32');
-  roofGrad.addColorStop(0.5, '#4A4E54');
+  roofGrad.addColorStop(0.5, isE1 ? '#6A7078' : '#4A4E54');
   roofGrad.addColorStop(1, '#26292D');
   ctx.fillStyle = train.hitFlash > 0 ? '#9EA4AA' : roofGrad;
   roundRect(ctx, -53, -30, 37, 60, 3);
@@ -1095,51 +1827,50 @@ function drawE2Locomotive(
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  // Cab roof rain gutters & rivets
   ctx.fillStyle = '#626870';
   ctx.fillRect(-52, -29, 35, 2.5);
   ctx.fillRect(-52, 26.5, 35, 2.5);
 
-  // ---- RIVETED BOILER ARMOR PLATING (Visual Upgrade) ----
+  // ---- RIVETED DREADNOUGHT BOILER ARMOR PLATING ----
   if (train.upgrades.boilerArmor > 0) {
     drawBoilerArmor(ctx, train.upgrades.boilerArmor);
   }
 
-  // ---- SIDE-TANK AUTO-TURRETS (Visual Upgrade) ----
+  // ---- FLAMETHROWER SPONSONS (Fuel tanks + nozzles on flanks) ----
+  if (train.upgrades.flameSponsons > 0) {
+    drawFlameSponsonsHardware(ctx, train.upgrades.flameSponsons);
+  }
+
+  // ---- BOILER ARC TESLA SPIRE ----
+  if (train.upgrades.teslaCoil > 0) {
+    drawTeslaSpire(ctx, 24, 0, train.upgrades.teslaCoil, time);
+  }
+
+  // ---- FOREDECK SIEGE HOWITZER ----
+  if (train.upgrades.siegeMortar > 0) {
+    drawSiegeHowitzer(ctx, 48, 0, train.siegeAngle, train.upgrades.siegeMortar, train.siegeFlash);
+  }
+
+  // ---- SIDE-TANK AUTO-TURRETS ----
   if (train.upgrades.tankTurrets >= 1) {
-    drawSideTurret(
-      ctx,
-      12,
-      -23,
-      train.portTurretAngle,
-      train.upgrades.tankTurrets,
-      train.portFlash
-    );
+    drawSideTurret(ctx, 10, -24, train.portTurretAngle, train.upgrades.tankTurrets, train.portFlash);
   }
   if (train.upgrades.tankTurrets >= 2) {
-    drawSideTurret(
-      ctx,
-      12,
-      23,
-      train.starboardTurretAngle,
-      train.upgrades.tankTurrets,
-      train.starboardFlash
-    );
+    drawSideTurret(ctx, 10, 24, train.starboardTurretAngle, train.upgrades.tankTurrets, train.starboardFlash);
   }
 
-  // ---- CAB ROOF AUTOCANNON / FLAK TURRET (Visual Upgrade) ----
+  // ---- PANNIER TANK BUILT-IN EXTRA TWIN NOSE CANNONS ----
+  if (loco.extraArmament) {
+    drawSideTurret(ctx, 48, -24, train.nosePortAngle, 4, train.nosePortFlash);
+    drawSideTurret(ctx, 48, 24, train.noseStarboardAngle, 4, train.noseStarboardFlash);
+  }
+
+  // ---- CAB ROOF AUTOCANNON / FLAK TURRET ----
   if (train.upgrades.cabFlak > 0) {
-    drawCabFlakTurret(
-      ctx,
-      -63,
-      0,
-      train.flakAngle,
-      train.upgrades.cabFlak,
-      train.flakFlash
-    );
+    drawCabFlakTurret(ctx, -63, 0, train.flakAngle, train.upgrades.cabFlak, train.flakFlash);
   }
 
-  // ---- PLAYER ENGINEER IN CAB ROOF HATCH (Aims 360° with equipped weapon) ----
+  // ---- PLAYER ENGINEER IN CAB ROOF HATCH ----
   drawEngineerGunner(
     ctx,
     -35,
@@ -1151,6 +1882,205 @@ function drawE2Locomotive(
   );
 
   ctx.restore();
+}
+
+function drawReactiveSawSkirt(
+  ctx: CanvasRenderingContext2D,
+  level: number,
+  time: number
+) {
+  ctx.save();
+  // Heavy iron cage bars projecting outward from chassis flanks
+  ctx.strokeStyle = level >= 5 ? '#E89020' : '#7B828A';
+  ctx.lineWidth = 2.6;
+  ctx.strokeRect(-82, -39, 162, 78);
+
+  // Spinning buzzsaw / toothed fender blades along both flanks
+  const spin = time * (9 + level * 2.5);
+  const bladeCount = level >= 3 ? 3 : 2;
+  const xs = bladeCount === 3 ? [-52, 0, 50] : [-30, 36];
+  for (const bx of xs) {
+    for (const by of [-40, 40]) {
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.rotate(by < 0 ? spin : -spin);
+      ctx.fillStyle = level >= 4 ? '#D69436' : '#A6ADB5';
+      const teeth = 8;
+      const rOuter = 9 + level * 0.9;
+      const rInner = 5.5;
+      ctx.beginPath();
+      for (let t = 0; t < teeth * 2; t++) {
+        const a = (t / (teeth * 2)) * Math.PI * 2;
+        const r = t % 2 === 0 ? rOuter : rInner;
+        if (t === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+        else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#24272A';
+      ctx.beginPath();
+      ctx.arc(0, 0, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+}
+
+function drawFlameSponsonsHardware(ctx: CanvasRenderingContext2D, level: number) {
+  ctx.save();
+  for (const side of [-1, 1]) {
+    const sy = side < 0 ? -36 : 28;
+    // Armored red/brass coal-oil fuel canister
+    ctx.fillStyle = '#8C2F23';
+    roundRect(ctx, -18, sy, 22, 8, 2);
+    ctx.fill();
+    ctx.strokeStyle = '#C99645';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Twin flame projector nozzle pointing outward
+    ctx.fillStyle = '#363A3E';
+    ctx.fillRect(-10, side < 0 ? -43 : 35, 8, 8);
+    ctx.fillStyle = level >= 4 ? '#FF9E30' : '#D97B29';
+    ctx.fillRect(-9, side < 0 ? -45 : 42, 6, 3);
+  }
+  ctx.restore();
+}
+
+function drawFlameCones(
+  ctx: CanvasRenderingContext2D,
+  level: number,
+  time: number
+) {
+  const reach = 135 + level * 24;
+  const flicker = 0.85 + Math.sin(time * 38) * 0.15;
+  ctx.save();
+  for (const side of [-1, 1]) {
+    const grad = ctx.createLinearGradient(-6, side * 42, -6, side * (42 + reach));
+    grad.addColorStop(0, 'rgba(255, 240, 160, 0.85)');
+    grad.addColorStop(0.45, 'rgba(255, 130, 36, 0.55)');
+    grad.addColorStop(1, 'rgba(220, 48, 20, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(-14, side * 42);
+    ctx.lineTo(-78 * flicker, side * (42 + reach * flicker));
+    ctx.lineTo(66 * flicker, side * (42 + reach * flicker));
+    ctx.lineTo(2, side * 42);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawTeslaSpire(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  level: number,
+  time: number
+) {
+  ctx.save();
+  ctx.translate(x, y);
+  const glow = 0.45 + Math.sin(time * 16) * 0.25;
+
+  // Ambient electric corona
+  const rad = 16 + level * 2.5;
+  const g = ctx.createRadialGradient(0, 0, 2, 0, 0, rad);
+  g.addColorStop(0, `rgba(140, 232, 255, ${glow})`);
+  g.addColorStop(1, 'rgba(90, 200, 255, 0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(0, 0, rad, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Copper coil rings
+  ctx.fillStyle = '#2B2E32';
+  ctx.beginPath();
+  ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#D4823B';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.arc(0, 0, 7.2, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Bright cyan-white insulator orb
+  ctx.fillStyle = level >= 5 ? '#FFF3B0' : '#9BE8FF';
+  ctx.beginPath();
+  ctx.arc(0, 0, 4.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawSiegeHowitzer(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  level: number,
+  flash: number
+) {
+  ctx.save();
+  ctx.translate(x, y);
+
+  // Heavy dark-iron octagonal artillery casemate ring
+  ctx.fillStyle = '#1E2023';
+  ctx.beginPath();
+  ctx.arc(0, 0, 13.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = level >= 5 ? '#F5BE49' : '#737B84';
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+
+  ctx.rotate(angle);
+  // Thick recoil cradle & stubby mortar barrel
+  ctx.fillStyle = '#3B4046';
+  ctx.fillRect(-10, -8.5, 19, 17);
+  ctx.fillStyle = '#222528';
+  ctx.fillRect(6, -5.5, 20 + level * 1.4, 11);
+  // Brass muzzle brake band
+  ctx.fillStyle = '#D99634';
+  ctx.fillRect(21 + level * 1.4, -6.5, 4.5, 13);
+
+  if (flash > 0) {
+    ctx.fillStyle = '#FFA43B';
+    ctx.beginPath();
+    ctx.arc(32, 0, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFF7CC';
+    ctx.beginPath();
+    ctx.arc(30, 0, 6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawLightningArcs(
+  ctx: CanvasRenderingContext2D,
+  arcs: RenderLightningArc[]
+) {
+  for (const arc of arcs) {
+    if (arc.points.length < 2) continue;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    // Outer cyan glow
+    ctx.strokeStyle = `rgba(110, 224, 255, ${arc.alpha * 0.55})`;
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(arc.points[0].x, arc.points[0].y);
+    for (let i = 1; i < arc.points.length; i++) {
+      ctx.lineTo(arc.points[i].x, arc.points[i].y);
+    }
+    ctx.stroke();
+
+    // Inner white-hot bolt core
+    ctx.strokeStyle = `rgba(240, 252, 255, ${arc.alpha})`;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+  }
 }
 
 function drawBuffer(
@@ -1166,11 +2096,10 @@ function drawBuffer(
 }
 
 function drawRamPlow(ctx: CanvasRenderingContext2D, level: number) {
-  const tipX = 104 + level * 6;
-  const wingY = 36 + level * 2.5;
+  const tipX = 104 + level * 7;
+  const wingY = 36 + level * 3;
 
-  // Welded steel V-plow body
-  ctx.fillStyle = '#4A4D52';
+  ctx.fillStyle = level >= 5 ? '#3E3830' : '#4A4D52';
   ctx.beginPath();
   ctx.moveTo(81, -wingY);
   ctx.lineTo(tipX, 0);
@@ -1178,8 +2107,7 @@ function drawRamPlow(ctx: CanvasRenderingContext2D, level: number) {
   ctx.closePath();
   ctx.fill();
 
-  // Inner armored ribbing
-  ctx.strokeStyle = '#25272A';
+  ctx.strokeStyle = level >= 5 ? '#F5BE49' : '#25272A';
   ctx.lineWidth = 2.5;
   ctx.stroke();
 
@@ -1191,62 +2119,54 @@ function drawRamPlow(ctx: CanvasRenderingContext2D, level: number) {
   ctx.lineTo(82, wingY * 0.65);
   ctx.stroke();
 
-  // Hazard iron spikes along plow edges (more menacing at higher levels)
   const spikes = 2 + level;
-  ctx.fillStyle = level >= 3 ? '#D68928' : '#A6ADB3';
+  ctx.fillStyle = level >= 4 ? '#F5BE49' : level >= 3 ? '#D68928' : '#A6ADB3';
   for (let i = 1; i <= spikes; i++) {
     const t = i / (spikes + 1);
     const sx = 81 + (tipX - 81) * t;
     const sy = wingY * (1 - t);
-    // Upper spike
     ctx.beginPath();
     ctx.moveTo(sx - 3, -sy);
-    ctx.lineTo(sx + 8, -sy - 5);
+    ctx.lineTo(sx + 9, -sy - 6);
     ctx.lineTo(sx + 4, -sy + 2);
     ctx.closePath();
     ctx.fill();
-    // Lower spike
     ctx.beginPath();
     ctx.moveTo(sx - 3, sy);
-    ctx.lineTo(sx + 8, sy + 5);
+    ctx.lineTo(sx + 9, sy + 6);
     ctx.lineTo(sx + 4, sy - 2);
     ctx.closePath();
     ctx.fill();
   }
 
-  // Front reinforced nose blade
   ctx.fillStyle = level >= 4 ? '#E89020' : '#B7BEC4';
   ctx.beginPath();
-  ctx.moveTo(tipX - 6, -4);
-  ctx.lineTo(tipX + 9, 0);
-  ctx.lineTo(tipX - 6, 4);
+  ctx.moveTo(tipX - 6, -4.5);
+  ctx.lineTo(tipX + 11, 0);
+  ctx.lineTo(tipX - 6, 4.5);
   ctx.closePath();
   ctx.fill();
 }
 
 function drawBoilerArmor(ctx: CanvasRenderingContext2D, level: number) {
   ctx.save();
-  // Bolted steel side skirt plates along outer edges of E2 water tanks
-  ctx.fillStyle = '#4E5257';
-  ctx.strokeStyle = '#222427';
-  ctx.lineWidth = 1.5;
+  ctx.fillStyle = level >= 5 ? '#3E444C' : '#4E5257';
+  ctx.strokeStyle = level >= 5 ? '#E89020' : '#222427';
+  ctx.lineWidth = 1.6;
 
-  const thickness = 3.5 + level * 1.1;
-  // Upper & lower armored tank guards
-  ctx.fillRect(-24, -33 - thickness * 0.6, 80, thickness);
-  ctx.strokeRect(-24, -33 - thickness * 0.6, 80, thickness);
-  ctx.fillRect(-24, 33 - thickness * 0.4, 80, thickness);
-  ctx.strokeRect(-24, 33 - thickness * 0.4, 80, thickness);
+  const thickness = 3.8 + level * 1.15;
+  ctx.fillRect(-24, -33 - thickness * 0.6, 82, thickness);
+  ctx.strokeRect(-24, -33 - thickness * 0.6, 82, thickness);
+  ctx.fillRect(-24, 33 - thickness * 0.4, 82, thickness);
+  ctx.strokeRect(-24, 33 - thickness * 0.4, 82, thickness);
 
   if (level >= 2) {
-    // Cab flank armor slabs
     ctx.fillStyle = '#5B5F66';
     ctx.fillRect(-74, -32 - thickness * 0.5, 48, thickness);
     ctx.fillRect(-74, 32 - thickness * 0.5, 48, thickness);
   }
 
   if (level >= 3) {
-    // Reinforced riveted nose collar & brass bolts
     ctx.fillStyle = '#C99645';
     for (let bx = -18; bx <= 48; bx += 16) {
       ctx.fillRect(bx, -33, 2.5, 2.5);
@@ -1255,17 +2175,16 @@ function drawBoilerArmor(ctx: CanvasRenderingContext2D, level: number) {
   }
 
   if (level >= 4) {
-    // Side anti-climber spikes along armor skirt
-    ctx.fillStyle = '#9BA2A8';
-    for (let sx = -60; sx <= 44; sx += 26) {
+    ctx.fillStyle = level >= 5 ? '#F5BE49' : '#9BA2A8';
+    for (let sx = -60; sx <= 44; sx += 24) {
       ctx.beginPath();
       ctx.moveTo(sx - 3, -36);
-      ctx.lineTo(sx, -43);
+      ctx.lineTo(sx, -44);
       ctx.lineTo(sx + 3, -36);
       ctx.fill();
       ctx.beginPath();
       ctx.moveTo(sx - 3, 36);
-      ctx.lineTo(sx, 43);
+      ctx.lineTo(sx, 44);
       ctx.lineTo(sx + 3, 36);
       ctx.fill();
     }
@@ -1284,23 +2203,24 @@ function drawSideTurret(
   ctx.save();
   ctx.translate(x, y);
 
-  // Circular bolted mount ring
   ctx.fillStyle = '#2A2D30';
   ctx.beginPath();
-  ctx.arc(0, 0, 8, 0, Math.PI * 2);
+  ctx.arc(0, 0, 8.2, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#6A7077';
+  ctx.strokeStyle = level >= 5 ? '#F5BE49' : '#6A7077';
   ctx.lineWidth = 1.4;
   ctx.stroke();
 
   ctx.rotate(angle);
-  // Turret housing
   ctx.fillStyle = level >= 4 ? '#C48A34' : '#5E646B';
   ctx.fillRect(-5, -4.5, 11, 9);
 
-  // Single or twin barrels
   ctx.fillStyle = '#232629';
-  if (level >= 3) {
+  if (level >= 5) {
+    ctx.fillRect(5, -4.5, 15, 2);
+    ctx.fillRect(5, -1, 15, 2);
+    ctx.fillRect(5, 2.5, 15, 2);
+  } else if (level >= 3) {
     ctx.fillRect(5, -3.5, 13, 2.4);
     ctx.fillRect(5, 1.1, 13, 2.4);
   } else {
@@ -1310,7 +2230,7 @@ function drawSideTurret(
   if (flash > 0) {
     ctx.fillStyle = '#FFE48A';
     ctx.beginPath();
-    ctx.arc(19, 0, 5.5, 0, Math.PI * 2);
+    ctx.arc(20, 0, 5.5, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -1328,27 +2248,24 @@ function drawCabFlakTurret(
   ctx.save();
   ctx.translate(x, y);
 
-  // Heavy armored pedestal over rear bunker
   ctx.fillStyle = '#232629';
   ctx.beginPath();
   ctx.arc(0, 0, 12, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#C99038';
+  ctx.strokeStyle = level >= 5 ? '#FFE082' : '#C99038';
   ctx.lineWidth = 2;
   ctx.stroke();
 
   ctx.rotate(angle);
-  // Breech block
   ctx.fillStyle = '#4B5056';
   ctx.fillRect(-9, -7, 17, 14);
   ctx.fillStyle = '#D98B2B';
   ctx.fillRect(-6, -5, 5, 10);
 
-  // Heavy barrel(s)
   ctx.fillStyle = '#2E3236';
   if (level >= 3) {
-    ctx.fillRect(6, -5, 18, 4);
-    ctx.fillRect(6, 1, 18, 4);
+    ctx.fillRect(6, -5, 19, 4);
+    ctx.fillRect(6, 1, 19, 4);
   } else {
     ctx.fillRect(6, -3, 18, 6);
   }
@@ -1356,11 +2273,11 @@ function drawCabFlakTurret(
   if (flash > 0) {
     ctx.fillStyle = '#FF9C3B';
     ctx.beginPath();
-    ctx.arc(27, 0, 9, 0, Math.PI * 2);
+    ctx.arc(28, 0, 9, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#FFF5C4';
     ctx.beginPath();
-    ctx.arc(26, 0, 4.5, 0, Math.PI * 2);
+    ctx.arc(27, 0, 4.5, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
@@ -1378,7 +2295,6 @@ function drawEngineerGunner(
   ctx.save();
   ctx.translate(x, y);
 
-  // Cab roof cupola hatch rim
   ctx.fillStyle = '#1E2023';
   ctx.beginPath();
   ctx.arc(0, 0, 12.5, 0, Math.PI * 2);
@@ -1389,13 +2305,11 @@ function drawEngineerGunner(
 
   ctx.rotate(angle);
 
-  // Engineer shoulders / coat
   ctx.fillStyle = '#524336';
   ctx.beginPath();
   ctx.ellipse(-1, 0, 7.5, 10.5, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Gun arms + Weapon silhouette
   const kick = recoil * 5;
   ctx.fillStyle = '#242628';
   let muzzleX = 20;
@@ -1432,7 +2346,6 @@ function drawEngineerGunner(
     muzzleX = 26 - kick;
   }
 
-  // Muzzle flash
   if (muzzleFlash > 0) {
     ctx.fillStyle = weapon === 'rifle' ? '#B3F0FF' : '#FFE180';
     ctx.beginPath();
@@ -1444,12 +2357,10 @@ function drawEngineerGunner(
     ctx.fill();
   }
 
-  // Engineer goggles / steel helmet
   ctx.fillStyle = '#3B4248';
   ctx.beginPath();
   ctx.arc(0, 0, 6.4, 0, Math.PI * 2);
   ctx.fill();
-  // Brass goggles strap accent
   ctx.fillStyle = '#E89020';
   ctx.fillRect(3.2, -4, 2.2, 8);
 
@@ -1467,7 +2378,6 @@ function drawProjectiles(
     ctx.rotate(angle);
 
     if (p.fromEnemy) {
-      // Glowing toxic acid glob from Bile Spitter
       ctx.fillStyle = 'rgba(155, 232, 59, 0.32)';
       ctx.beginPath();
       ctx.arc(0, 0, p.radius * 1.9, 0, Math.PI * 2);
@@ -1477,7 +2387,6 @@ function drawProjectiles(
       ctx.ellipse(0, 0, p.radius * 1.25, p.radius * 0.9, 0, 0, Math.PI * 2);
       ctx.fill();
     } else if (p.isExplosive || p.isFlak) {
-      // Fiery mortar / flak shell
       ctx.fillStyle = 'rgba(255, 130, 40, 0.35)';
       ctx.beginPath();
       ctx.arc(-4, 0, p.radius * 2, 0, Math.PI * 2);
@@ -1491,7 +2400,6 @@ function drawProjectiles(
       ctx.arc(2, 0, p.radius * 0.65, 0, Math.PI * 2);
       ctx.fill();
     } else if (p.isPiercing) {
-      // High-velocity glowing rail rifle slug + tracer
       ctx.strokeStyle = 'rgba(155, 229, 255, 0.55)';
       ctx.lineWidth = 4;
       ctx.beginPath();
@@ -1502,7 +2410,6 @@ function drawProjectiles(
       ctx.fillStyle = '#E8FAFF';
       ctx.fillRect(-10, -1.6, 16, 3.2);
     } else {
-      // Standard brass bullet tracer
       ctx.strokeStyle = p.color;
       ctx.globalAlpha = 0.45;
       ctx.lineWidth = p.radius * 1.3;
@@ -1567,7 +2474,7 @@ function drawFloatingTexts(
   for (const ft of texts) {
     const alpha = Math.min(1, (ft.life / ft.maxLife) * 1.6);
     ctx.globalAlpha = alpha;
-    ctx.font = `700 ${Math.round(13 * ft.scale)}px "JetBrains Mono", monospace`;
+    ctx.font = `700 ${Math.round(14 * ft.scale)}px "JetBrains Mono", monospace`;
     ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
     ctx.fillText(ft.text, ft.x + 1, ft.y + 1);
     ctx.fillStyle = ft.color;
@@ -1589,7 +2496,6 @@ function drawCrosshair(
   ctx.translate(x, y);
 
   if (reloading) {
-    // Crisp radial reload progress arc around reticle
     ctx.strokeStyle = 'rgba(242, 237, 228, 0.25)';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
@@ -1636,33 +2542,35 @@ function drawLocationLandmark(
   viewLeft: number,
   viewRight: number
 ) {
-  if (landmark.x + 320 < viewLeft || landmark.x - 320 > viewRight) return;
+  if (landmark.x + 380 < viewLeft || landmark.x - 380 > viewRight) return;
 
   ctx.save();
   ctx.translate(landmark.x, 0);
 
   const isHopeTown = landmark.kind === 'hopetown';
+  const isTrainyard = landmark.kind === 'trainyard';
   const isTown = landmark.kind === 'town';
   const isWarehouse = landmark.kind === 'warehouse';
-  const platHalfW = isHopeTown ? 168 : isTown ? 150 : 134;
+  const platHalfW = isHopeTown || isTrainyard ? 174 : isTown ? 150 : 134;
 
-  // Siding platform (directly above railway embankment y = -114 to -66)
+  // Siding platform (above railway embankment y = -114 to -66)
   ctx.fillStyle = 'rgba(0,0,0,0.42)';
   ctx.fillRect(-platHalfW - 4, -110, platHalfW * 2 + 8, 48);
 
-  ctx.fillStyle = isWarehouse
-    ? '#3B3936'
-    : isHopeTown
-      ? '#3D3B38'
-      : isTown
-        ? '#4B3E31'
-        : '#43382E';
+  ctx.fillStyle = isTrainyard
+    ? '#33363A'
+    : isWarehouse
+      ? '#3B3936'
+      : isHopeTown
+        ? '#3D3B38'
+        : isTown
+          ? '#4B3E31'
+          : '#43382E';
   ctx.fillRect(-platHalfW, -114, platHalfW * 2, 46);
 
-  // Platform wooden planks or concrete joints
   ctx.strokeStyle = 'rgba(20, 17, 14, 0.45)';
   ctx.lineWidth = 1.2;
-  const step = isWarehouse || isHopeTown ? 32 : 18;
+  const step = isWarehouse || isHopeTown || isTrainyard ? 32 : 18;
   for (let px = -platHalfW + 10; px <= platHalfW - 10; px += step) {
     ctx.beginPath();
     ctx.moveTo(px, -114);
@@ -1673,14 +2581,16 @@ function drawLocationLandmark(
   // Trackside caution curb stripe
   ctx.fillStyle = landmark.hasDeliverableCargo
     ? '#6BE694'
-    : landmark.intermissionActive && landmark.inRange
-      ? '#F5BE49'
-      : landmark.intermissionActive
-        ? '#C27C28'
-        : '#6F5D47';
+    : isTrainyard
+      ? '#9BE5FF'
+      : landmark.intermissionActive && landmark.inRange
+        ? '#F5BE49'
+        : landmark.intermissionActive
+          ? '#C27C28'
+          : '#6F5D47';
   ctx.fillRect(-platHalfW, -72, platHalfW * 2, 4);
 
-  // Iron mooring bollards
+  // Iron bollards
   ctx.fillStyle = '#1E1C1B';
   for (const bx of [-platHalfW + 20, -40, 40, platHalfW - 20]) {
     ctx.beginPath();
@@ -1688,24 +2598,75 @@ function drawLocationLandmark(
     ctx.fill();
   }
 
-  if (isHopeTown) {
-    // ---- HOPETOWN: Shattered outer defenses + sheltered concrete bunkers with citizens inside ----
+  if (isTrainyard) {
+    // ---- GRAND IRON TRAINYARD: Roundhouse shed, turntable pit, spare engines, gantry crane ----
+    ctx.fillStyle = 'rgba(14, 15, 17, 0.55)';
+    ctx.fillRect(-170, -264, 340, 150);
+    ctx.fillStyle = '#2B2E33';
+    ctx.fillRect(-168, -268, 336, 154);
+
+    // Circular iron turntable pit on right half
+    ctx.fillStyle = '#191B1E';
+    ctx.beginPath();
+    ctx.arc(82, -186, 56, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#6B727A';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Rotating turntable bridge girder
+    ctx.save();
+    ctx.translate(82, -186);
+    ctx.rotate(Math.sin(time * 0.3) * 0.18 + 0.35);
+    ctx.fillStyle = '#4B525A';
+    ctx.fillRect(-52, -11, 104, 22);
+    ctx.strokeStyle = '#C99645';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(-52, -11, 104, 22);
+    ctx.restore();
+
+    // Heavy Brick & Steel Locomotive Erecting Shop on left half
+    ctx.fillStyle = '#4B3229';
+    ctx.fillRect(-156, -256, 166, 126);
+    ctx.fillStyle = '#30363C';
+    ctx.fillRect(-160, -260, 174, 62);
+    ctx.fillStyle = '#23282D';
+    ctx.fillRect(-160, -198, 174, 66);
+
+    // Glowing overhead foundry skylights
+    for (const sx of [-130, -76, -22]) {
+      ctx.fillStyle = 'rgba(255, 198, 95, 0.34)';
+      ctx.fillRect(sx, -242, 34, 16);
+    }
+
+    // Yellow overhead gantry crane beam spanning the platform
+    ctx.fillStyle = '#D99426';
+    ctx.fillRect(-168, -126, 336, 8);
+    ctx.fillStyle = '#1E2023';
+    ctx.fillRect(-168, -126, 14, 16);
+    ctx.fillRect(154, -126, 14, 16);
+
+    // Welding arc flash inside shop entrance
+    if (Math.sin(time * 24) > 0.65) {
+      ctx.fillStyle = 'rgba(155, 229, 255, 0.7)';
+      ctx.beginPath();
+      ctx.arc(-74, -130, 14, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (isHopeTown) {
     const defLvl = landmark.hopeTownDefenseLevel ?? 0;
 
-    // Town concrete courtyard behind platform
     ctx.fillStyle = 'rgba(18, 17, 16, 0.5)';
     ctx.fillRect(-164, -242, 328, 128);
     ctx.fillStyle = '#33322F';
     ctx.fillRect(-160, -246, 320, 132);
 
-    // Blast scorches along outer breach line
     ctx.fillStyle = 'rgba(12, 10, 9, 0.55)';
     ctx.beginPath();
     ctx.arc(-112, -130, 22, 0, Math.PI * 2);
     ctx.arc(108, -134, 24, 0, Math.PI * 2);
     ctx.fill();
 
-    // Two main reinforced civilian shelter bunkers (warm light glowing through shutter slits — people hiding inside)
     const shelters = [
       { x: -134, y: -234, w: 112, h: 72 },
       { x: 22, y: -234, w: 112, h: 72 },
@@ -1714,7 +2675,6 @@ function drawLocationLandmark(
     for (const sh of shelters) {
       ctx.fillStyle = 'rgba(0,0,0,0.45)';
       ctx.fillRect(sh.x + 4, sh.y + 4, sh.w, sh.h);
-      // Heavy sloped concrete roof
       ctx.fillStyle = '#474A4D';
       ctx.fillRect(sh.x, sh.y, sh.w, sh.h);
       ctx.fillStyle = '#565A5E';
@@ -1723,7 +2683,6 @@ function drawLocationLandmark(
       ctx.lineWidth = 2;
       ctx.strokeRect(sh.x, sh.y, sh.w, sh.h);
 
-      // Reinforced skylight / shutter slits glowing warmly from sheltering families inside
       for (let wx = sh.x + 16; wx <= sh.x + sh.w - 30; wx += 30) {
         ctx.fillStyle = '#1A1816';
         ctx.fillRect(wx, sh.y + sh.h - 14, 18, 8);
@@ -1731,12 +2690,10 @@ function drawLocationLandmark(
         ctx.fillRect(wx + 2, sh.y + sh.h - 12, 14, 4);
       }
 
-      // Steel blast door facing central courtyard
       ctx.fillStyle = '#2B2D30';
       ctx.fillRect(sh.x + sh.w * 0.5 - 12, sh.y + sh.h - 4, 24, 6);
     }
 
-    // Central shelter ventilation dome & warm town beacon lantern
     ctx.fillStyle = '#3B3F42';
     ctx.beginPath();
     ctx.arc(0, -198, 17, 0, Math.PI * 2);
@@ -1757,18 +2714,15 @@ function drawLocationLandmark(
     ctx.arc(0, -198, 4.5, 0, Math.PI * 2);
     ctx.fill();
 
-    // SHATTERED OUTER DEFENSES (jagged concrete wall fragments, broken sandbags, rubble)
-    // West breach wall
+    // Shattered outer walls
     ctx.fillStyle = '#5B554D';
     ctx.fillRect(-164, -142, 42, 11);
     ctx.fillRect(-102, -144, 34, 9);
-    // Rubble chunks in the breach gap
     ctx.fillStyle = '#4B453E';
     ctx.fillRect(-119, -138, 11, 7);
     ctx.fillRect(-114, -126, 9, 6);
     ctx.fillRect(-66, -135, 10, 6);
 
-    // East breach wall & collapsed guard tower frame
     ctx.fillStyle = '#5B554D';
     ctx.fillRect(58, -144, 36, 10);
     ctx.fillRect(122, -141, 42, 11);
@@ -1776,7 +2730,6 @@ function drawLocationLandmark(
     ctx.fillRect(98, -137, 12, 8);
     ctx.fillRect(108, -128, 10, 6);
 
-    // Snapped barbed wire jagged coils along outer line
     ctx.strokeStyle = '#8F8A82';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
@@ -1790,7 +2743,6 @@ function drawLocationLandmark(
     ctx.lineTo(154, -119);
     ctx.stroke();
 
-    // If player reinforced HopeTown defenses, show steel patch plates & sandbag bastions
     if (defLvl >= 1) {
       ctx.fillStyle = '#586269';
       ctx.fillRect(-124, -143, 24, 10);
@@ -1806,7 +2758,6 @@ function drawLocationLandmark(
       ctx.fillRect(-156, -145, 312, 3);
     }
 
-    // Daily supply bundle waiting on platform when available
     if (landmark.hopeTownDailyReady) {
       ctx.fillStyle = '#6B4E2B';
       ctx.fillRect(-52, -104, 20, 18);
@@ -1817,13 +2768,10 @@ function drawLocationLandmark(
       ctx.fillRect(-45, -98, 6, 6);
     }
   } else if (isTown) {
-    // ---- REGULAR TRADING TOWN: Timber & brick station house, water tower, cargo dock ----
-    // Main Town Station House
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
     ctx.fillRect(-132, -214, 176, 102);
     ctx.fillStyle = '#4B3A2E';
     ctx.fillRect(-136, -218, 176, 104);
-    // Pitched slate roof (two tone ridge)
     ctx.fillStyle = '#384148';
     ctx.fillRect(-140, -222, 184, 52);
     ctx.fillStyle = '#2B3238';
@@ -1831,13 +2779,11 @@ function drawLocationLandmark(
     ctx.fillStyle = '#1E2328';
     ctx.fillRect(-140, -171, 184, 3);
 
-    // Warm station canopy windows along front facade
     for (const wx of [-114, -68, -22, 16]) {
       ctx.fillStyle = '#FFE091';
       ctx.fillRect(wx, -124, 14, 5);
     }
 
-    // Cylindrical Railway Water Tower to the east of the depot
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
     ctx.beginPath();
     ctx.arc(96, -166, 30, 0, Math.PI * 2);
@@ -1854,7 +2800,6 @@ function drawLocationLandmark(
     ctx.arc(92, -170, 11, 0, Math.PI * 2);
     ctx.fill();
 
-    // Waiting Freight Cargo Pallets on the town platform
     const pallets = [
       { x: -116, y: -104, w: 22, h: 16 },
       { x: -90, y: -101, w: 18, h: 14 },
@@ -1868,21 +2813,15 @@ function drawLocationLandmark(
       ctx.strokeRect(pl.x, pl.y, pl.w, pl.h);
     }
   } else if (isWarehouse) {
-    // Large industrial top-down freight warehouse building
     ctx.fillStyle = 'rgba(0,0,0,0.48)';
     ctx.fillRect(-142, -220, 284, 110);
-
-    // Corrugated steel roof base
     ctx.fillStyle = '#2A2F32';
     ctx.fillRect(-138, -224, 276, 110);
-
-    // Roof ridge line
     ctx.fillStyle = '#3B4246';
     ctx.fillRect(-138, -224, 276, 54);
     ctx.fillStyle = '#1D2123';
     ctx.fillRect(-138, -171, 276, 3);
 
-    // Corrugated metal ribs
     ctx.strokeStyle = 'rgba(15, 18, 20, 0.35)';
     ctx.lineWidth = 1.5;
     for (let rx = -130; rx <= 130; rx += 14) {
@@ -1892,7 +2831,6 @@ function drawLocationLandmark(
       ctx.stroke();
     }
 
-    // Skylights & exhaust vents on roof
     for (const sx of [-78, 0, 78]) {
       ctx.fillStyle = '#1B1F22';
       ctx.fillRect(sx - 18, -206, 36, 16);
@@ -1902,7 +2840,6 @@ function drawLocationLandmark(
       ctx.fillRect(sx - 15, -203, 30, 10);
     }
 
-    // Loading bay shutter doors facing track
     for (const dx of [-72, 0, 72]) {
       ctx.fillStyle = landmark.warehouseStocked ? '#4D4740' : '#141312';
       ctx.fillRect(dx - 22, -121, 44, 9);
@@ -1912,7 +2849,6 @@ function drawLocationLandmark(
       }
     }
 
-    // Stacked supply crates on loading dock
     if (landmark.warehouseStocked) {
       const crates = [
         { x: -102, y: -104, s: 18 },
@@ -1933,7 +2869,6 @@ function drawLocationLandmark(
       ctx.fillRect(78, -94, 14, 4);
     }
   } else {
-    // Outpost structures by NPC type
     if (landmark.npcId === 'survivor') {
       ctx.fillStyle = 'rgba(0,0,0,0.45)';
       ctx.fillRect(-102, -186, 98, 74);
@@ -1974,7 +2909,6 @@ function drawLocationLandmark(
       ctx.arc(-24, -92, 5.5 * flicker, 0, Math.PI * 2);
       ctx.fill();
     } else if (landmark.npcId === 'ordnance') {
-      // Ordnance Bunker concrete military casemate + stacked ammo cases
       ctx.fillStyle = 'rgba(0,0,0,0.5)';
       ctx.fillRect(-122, -206, 164, 90);
       ctx.fillStyle = '#3A3E3B';
@@ -1984,14 +2918,12 @@ function drawLocationLandmark(
       ctx.strokeStyle = '#222523';
       ctx.lineWidth = 2.5;
       ctx.strokeRect(-126, -210, 164, 92);
-      // Olive military ordnance crates
       ctx.fillStyle = '#4A5B3A';
       ctx.fillRect(-108, -102, 24, 14);
       ctx.fillRect(-78, -100, 20, 12);
       ctx.fillStyle = '#D98B2B';
       ctx.fillRect(-102, -97, 12, 3);
     } else if (landmark.npcId === 'medic') {
-      // St. Jude Field Clinic whitewashed hospital railcar with red cross on roof
       ctx.fillStyle = 'rgba(0,0,0,0.45)';
       ctx.fillRect(-122, -194, 168, 74);
       ctx.fillStyle = '#C9C4BA';
@@ -1999,12 +2931,10 @@ function drawLocationLandmark(
       ctx.strokeStyle = '#524E47';
       ctx.lineWidth = 2;
       ctx.strokeRect(-126, -198, 168, 74);
-      // Crisp crimson medical cross on roof
       ctx.fillStyle = '#B83232';
       ctx.fillRect(-50, -180, 16, 40);
       ctx.fillRect(-62, -168, 40, 16);
     } else {
-      // Signalman's Shed stone workshop & overhead crane beam
       ctx.fillStyle = 'rgba(0,0,0,0.45)';
       ctx.fillRect(-120, -204, 174, 88);
       ctx.fillStyle = '#3C3A36';
@@ -2019,26 +2949,28 @@ function drawLocationLandmark(
     }
   }
 
-  // Draw standing NPC figure on the siding platform during wave intermission
+  // Standing NPC figure during wave intermission
   if (landmark.npcPresent) {
     const nx =
       landmark.npcId === 'pillager'
         ? 12
-        : landmark.npcId === 'warden'
+        : landmark.npcId === 'warden' || landmark.npcId === 'trainmaster'
           ? 0
           : 34;
     const ny = -90;
     const bob = Math.sin(time * 4.5) * 1.4;
-
     const pulse = 18 + Math.sin(time * 5) * 3.5;
+
     ctx.strokeStyle =
       landmark.npcId === 'survivor' || landmark.npcId === 'warden'
         ? 'rgba(107, 230, 148, 0.65)'
-        : landmark.npcId === 'pillager' || landmark.npcId === 'merchant'
-          ? 'rgba(245, 190, 73, 0.7)'
-          : landmark.npcId === 'ordnance'
-            ? 'rgba(232, 122, 72, 0.7)'
-            : 'rgba(155, 229, 255, 0.65)';
+        : landmark.npcId === 'trainmaster'
+          ? 'rgba(155, 229, 255, 0.78)'
+          : landmark.npcId === 'pillager' || landmark.npcId === 'merchant'
+            ? 'rgba(245, 190, 73, 0.7)'
+            : landmark.npcId === 'ordnance'
+              ? 'rgba(232, 122, 72, 0.7)'
+              : 'rgba(155, 229, 255, 0.65)';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.arc(nx, ny, pulse, 0, Math.PI * 2);
@@ -2060,9 +2992,11 @@ function drawLocationLandmark(
               ? '#D4CFC5'
               : landmark.npcId === 'warden'
                 ? '#3B5C6E'
-                : landmark.npcId === 'merchant'
-                  ? '#7D5A2C'
-                  : '#2E5B78';
+                : landmark.npcId === 'trainmaster'
+                  ? '#364F6B'
+                  : landmark.npcId === 'merchant'
+                    ? '#7D5A2C'
+                    : '#2E5B78';
     ctx.beginPath();
     ctx.ellipse(nx, ny + bob, 11, 8, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -2080,41 +3014,9 @@ function drawLocationLandmark(
     ctx.beginPath();
     ctx.arc(nx, ny + bob, 6, 0, Math.PI * 2);
     ctx.fill();
-
-    if (
-      landmark.npcId === 'survivor' ||
-      landmark.npcId === 'warden' ||
-      landmark.npcId === 'merchant'
-    ) {
-      const glow = ctx.createRadialGradient(nx + 12, ny + 6, 1, nx + 12, ny + 6, 22);
-      glow.addColorStop(0, 'rgba(255, 214, 102, 0.85)');
-      glow.addColorStop(1, 'rgba(255, 214, 102, 0)');
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(nx + 12, ny + 6, 22, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#FFE388';
-      ctx.beginPath();
-      ctx.arc(nx + 12, ny + 6, 3.2, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (landmark.npcId === 'pillager' || landmark.npcId === 'ordnance') {
-      ctx.strokeStyle = '#C5CBD0';
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.moveTo(nx + 8, ny - 2);
-      ctx.lineTo(nx + 17, ny + 10);
-      ctx.stroke();
-    } else {
-      ctx.strokeStyle = '#E6B84C';
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.moveTo(nx + 8, ny);
-      ctx.lineTo(nx + 16, ny + 9);
-      ctx.stroke();
-    }
   }
 
-  // Station / Town / HopeTown world signboard
+  // World signboard
   const signLabel =
     landmark.intermissionActive && landmark.inRange && landmark.promptText
       ? `${landmark.locationName} (${landmark.distanceMeters}m)  ·  ${landmark.promptText}`
@@ -2124,32 +3026,36 @@ function drawLocationLandmark(
           ? `${landmark.locationName} (${landmark.distanceMeters}m)  ·  Pull Alongside`
           : `${landmark.locationName} (${landmark.distanceMeters}m)`;
 
-  ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
+  ctx.font = '600 13px "Plus Jakarta Sans", sans-serif';
   const textW = ctx.measureText(signLabel).width;
-  const boxW = textW + 26;
-  const boxH = 26;
-  const boxY = isHopeTown ? -274 : isWarehouse || isTown ? -256 : -232;
+  const boxW = textW + 28;
+  const boxH = 28;
+  const boxY = isTrainyard ? -296 : isHopeTown ? -274 : isWarehouse || isTown ? -256 : -232;
 
   ctx.fillStyle = 'rgba(20, 18, 17, 0.92)';
   roundRect(ctx, -boxW / 2, boxY, boxW, boxH, 5);
   ctx.fill();
   ctx.strokeStyle = landmark.hasDeliverableCargo
     ? 'rgba(107, 230, 148, 0.9)'
-    : landmark.intermissionActive && landmark.inRange
-      ? 'rgba(245, 190, 73, 0.85)'
-      : landmark.intermissionActive
-        ? 'rgba(232, 144, 32, 0.45)'
-        : 'rgba(242, 237, 228, 0.16)';
+    : isTrainyard
+      ? 'rgba(155, 229, 255, 0.8)'
+      : landmark.intermissionActive && landmark.inRange
+        ? 'rgba(245, 190, 73, 0.85)'
+        : landmark.intermissionActive
+          ? 'rgba(232, 144, 32, 0.45)'
+          : 'rgba(242, 237, 228, 0.16)';
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
   ctx.fillStyle = landmark.hasDeliverableCargo
     ? '#A2F5BE'
-    : landmark.intermissionActive && landmark.inRange
-      ? '#F7D388'
-      : landmark.intermissionActive
-        ? '#E2CCA2'
-        : '#CFC6B8';
+    : isTrainyard
+      ? '#C4F0FF'
+      : landmark.intermissionActive && landmark.inRange
+        ? '#F7D388'
+        : landmark.intermissionActive
+          ? '#E2CCA2'
+          : '#CFC6B8';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(signLabel, 0, boxY + boxH / 2 + 0.5);

@@ -1,6 +1,9 @@
 import type {
   LocationId,
+  LocomotiveDefinition,
+  LocomotiveId,
   MapLocationDefinition,
+  RiverCrossingDefinition,
   TrainUpgradeDefinition,
   TrainUpgradeId,
   WarehouseStatus,
@@ -139,12 +142,122 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
   },
 };
 
+export const LOCOMOTIVE_ORDER: LocomotiveId[] = [
+  'e2',
+  'e1',
+  'caledonian_812',
+  'pannier_tank',
+];
+
+export const LOCOMOTIVES: Record<LocomotiveId, LocomotiveDefinition> = {
+  e2: {
+    id: 'e2',
+    name: 'LB&SCR E2 Class',
+    shortName: 'E2',
+    classCode: '0-6-0T',
+    cost: 0,
+    liveryLabel: 'Weathered Teal',
+    primaryColor: '#356E76',
+    secondaryColor: '#254F56',
+    trimColor: '#C89947',
+    extraUpgradeLevels: 0,
+    maxSpeedKmhOverride: null,
+    cargoCapacity: 2,
+    bonusHullHp: 0,
+    extraArmament: false,
+    hasTender: false,
+    summary:
+      'Standard Brighton 0-6-0T extended side-tank engine. Balanced baseline with no buffs or penalties.',
+    buffs: [
+      'Standard Lv 4 max on all train upgrades',
+      '2 coupled cargo car limit',
+      'Balanced handling and reliability',
+    ],
+  },
+  e1: {
+    id: 'e1',
+    name: 'LB&SCR E1 Class',
+    shortName: 'E1',
+    classCode: '0-6-0T',
+    cost: 2000,
+    liveryLabel: 'Industrial Iron Gray',
+    primaryColor: '#6E747B',
+    secondaryColor: '#4B5056',
+    trimColor: '#D6D9DD',
+    extraUpgradeLevels: 1,
+    maxSpeedKmhOverride: null,
+    cargoCapacity: 2,
+    bonusHullHp: 25,
+    extraArmament: false,
+    hasTender: false,
+    summary:
+      'Heavy steel-framed gray Brighton E1 shunter built to accept an extra tier of dreadnought weaponry.',
+    buffs: [
+      '+1 extra upgrade level on EVERY train upgrade (Max Lv 5)',
+      'Industrial gray reinforced chassis (+25 Base Hull HP)',
+    ],
+  },
+  caledonian_812: {
+    id: 'caledonian_812',
+    name: 'Caledonian 812 Class',
+    shortName: '812 Class',
+    classCode: '0-6-0 Tender',
+    cost: 5000,
+    liveryLabel: 'Caledonian Royal Blue',
+    primaryColor: '#2C5C96',
+    secondaryColor: '#1D3E69',
+    trimColor: '#E8C468',
+    extraUpgradeLevels: 1,
+    maxSpeedKmhOverride: 230,
+    cargoCapacity: 2,
+    bonusHullHp: 45,
+    extraArmament: false,
+    hasTender: true,
+    summary:
+      'High-pressure Scottish express freight tender locomotive capable of blistering 230 km/h runs across the wasteland.',
+    buffs: [
+      '+1 extra upgrade level on EVERY train upgrade (Max Lv 5)',
+      '230 km/h Max Speed & rapid express acceleration',
+      'Coupled 6-wheel coal tender (+45 Base Hull HP)',
+    ],
+  },
+  pannier_tank: {
+    id: 'pannier_tank',
+    name: 'GWR Pannier Tank',
+    shortName: 'Pannier',
+    classCode: '0-6-0PT',
+    cost: 5000,
+    liveryLabel: 'Great Western Green',
+    primaryColor: '#2F5E3F',
+    secondaryColor: '#1E3F2A',
+    trimColor: '#D9A74E',
+    extraUpgradeLevels: 1,
+    maxSpeedKmhOverride: null,
+    cargoCapacity: 4,
+    bonusHullHp: 85,
+    extraArmament: true,
+    hasTender: false,
+    summary:
+      'Armored Great Western 5700-class heavy hauler bristling with extra twin nose cannons and double freight hauling capacity.',
+    buffs: [
+      '+1 extra upgrade level on EVERY train upgrade (Max Lv 5)',
+      'Extra Armament: Built-in twin forward cannons & +25% turret damage',
+      '4 coupled cargo car limit (double hauling profits!)',
+      '+85 Base Hull HP heavy pannier framing',
+    ],
+  },
+};
+
 export const TRAIN_UPGRADE_ORDER: TrainUpgradeId[] = [
   'ramPlow',
   'boilerArmor',
   'tankTurrets',
   'cabFlak',
   'steamBoiler',
+  'flameSponsons',
+  'teslaCoil',
+  'reactiveSpikes',
+  'siegeMortar',
 ];
 
 export const TRAIN_UPGRADES: Record<TrainUpgradeId, TrainUpgradeDefinition> = {
@@ -152,64 +265,113 @@ export const TRAIN_UPGRADES: Record<TrainUpgradeId, TrainUpgradeDefinition> = {
     id: 'ramPlow',
     name: 'Spiked Ram Plow',
     description:
-      'Bolts a heavy welded steel cowcatcher onto the E2 buffer beam. Crushes zombies and barricades at speed.',
-    maxLevel: 4,
-    costs: [65, 135, 240, 390],
+      'Bolts a massive wedge cowcatcher onto the front buffer beam. Crushes zombies and track barricades at speed.',
+    baseMaxLevel: 4,
+    costs: [65, 135, 240, 390, 620],
     effectSummary: (lvl) =>
       lvl === 0
         ? 'Unarmored buffers (low ram damage)'
-        : `Lv ${lvl}: ${45 + lvl * 42} ram damage, -${lvl * 18}% front impact`,
+        : `Lv ${lvl}: ${45 + lvl * 48} ram damage, -${Math.min(90, lvl * 18)}% front impact`,
   },
   boilerArmor: {
     id: 'boilerArmor',
-    name: 'Riveted Boiler Armor',
+    name: 'Riveted Dreadnought Armor',
     description:
-      'Welds reinforced scrap steel plating over the E2 side tanks and cab, raising max hull durability.',
-    maxLevel: 4,
-    costs: [70, 145, 260, 420],
+      'Welds layered scrap steel skirts and sloped cab plating over the locomotive, massively raising hull durability.',
+    baseMaxLevel: 4,
+    costs: [70, 145, 260, 420, 680],
     effectSummary: (lvl) =>
       lvl === 0
-        ? 'Standard iron casing (140 HP)'
-        : `Lv ${lvl}: ${140 + lvl * 55} Max Hull HP, -${lvl * 8}% claw damage`,
+        ? 'Standard iron casing (+0 Hull HP)'
+        : `Lv ${lvl}: +${lvl * 65} Max Hull HP, -${Math.min(45, lvl * 9)}% claw damage`,
   },
   tankTurrets: {
     id: 'tankTurrets',
     name: 'Side-Tank Auto-Turrets',
     description:
-      'Mounts automated swivel guns atop the iconic E2 water tanks to track and mow down flanking zombies.',
-    maxLevel: 4,
-    costs: [95, 185, 320, 500],
+      'Mounts automated swivel guns atop the water tanks to track and mow down flanking zombies continuously.',
+    baseMaxLevel: 4,
+    costs: [95, 185, 320, 500, 780],
     effectSummary: (lvl) => {
       if (lvl === 0) return 'No side turrets mounted';
-      if (lvl === 1) return 'Lv 1: Port water-tank auto-gun';
+      if (lvl === 1) return 'Lv 1: Port tank auto-gun';
       if (lvl === 2) return 'Lv 2: Port & Starboard twin mounts';
       if (lvl === 3) return 'Lv 3: Rapid dual-feed side turrets';
-      return 'Lv 4: Heavy armor-piercing twin turrets';
+      if (lvl === 4) return 'Lv 4: Heavy armor-piercing twin turrets';
+      return 'Lv 5: Overcharged quad-feed piercing rail-turrets';
     },
   },
   cabFlak: {
     id: 'cabFlak',
     name: 'Cab Roof Autocannon',
     description:
-      'Installs a 360-degree explosive flak cannon on the E2 cab roof prioritizing Brutes, Spitters, and Bosses.',
-    maxLevel: 4,
-    costs: [150, 270, 440, 680],
+      'Installs a 360-degree explosive flak cannon on the rear deck prioritizing Brutes, Spitters, and Bosses.',
+    baseMaxLevel: 4,
+    costs: [150, 270, 440, 680, 980],
     effectSummary: (lvl) =>
       lvl === 0
-        ? 'Unarmed cab roof'
-        : `Lv ${lvl}: Auto explosive shells (${45 + lvl * 28} blast dmg)`,
+        ? 'Unarmed rear roof'
+        : `Lv ${lvl}: Auto explosive shells (${45 + lvl * 32} blast dmg)`,
   },
   steamBoiler: {
     id: 'steamBoiler',
     name: 'Overclocked Steam Boiler',
     description:
-      'Upgrades coal firebox pressure for higher top speed, faster acceleration, and a wider scalding Steam Blast.',
-    maxLevel: 4,
-    costs: [80, 160, 280, 440],
+      'Upgrades coal firebox pressure for higher top speed, brisk acceleration, and a wider scalding Steam Blast.',
+    baseMaxLevel: 4,
+    costs: [80, 160, 280, 440, 680],
     effectSummary: (lvl) =>
       lvl === 0
-        ? 'Standard E2 pressure (72 km/h max)'
-        : `Lv ${lvl}: ${72 + lvl * 15} km/h max, +${lvl * 30}% Steam Blast power`,
+        ? 'Standard boiler pressure'
+        : `Lv ${lvl}: +${lvl * 18} km/h boost, +${lvl * 32}% Steam Blast power`,
+  },
+  flameSponsons: {
+    id: 'flameSponsons',
+    name: 'Flamethrower Sponsons',
+    description:
+      'Bolts pressurized coal-oil flame projectors along both flanks to incinerate swarming zombies in scorching arcs.',
+    baseMaxLevel: 4,
+    costs: [160, 290, 470, 720, 1040],
+    effectSummary: (lvl) =>
+      lvl === 0
+        ? 'No flank flamethrowers installed'
+        : `Lv ${lvl}: Auto twin flame jets (${18 + lvl * 13} burn dmg, ${175 + lvl * 28}px reach)`,
+  },
+  teslaCoil: {
+    id: 'teslaCoil',
+    name: 'Boiler Arc Tesla Spire',
+    description:
+      'Mounts a crackling copper dynamo spire atop the boiler that chains high-voltage lightning between nearby infected.',
+    baseMaxLevel: 4,
+    costs: [210, 360, 560, 840, 1180],
+    effectSummary: (lvl) =>
+      lvl === 0
+        ? 'No electrical defense spire'
+        : `Lv ${lvl}: Chains to ${1 + lvl} zombies (${34 + lvl * 22} arc dmg + brief stun)`,
+  },
+  reactiveSpikes: {
+    id: 'reactiveSpikes',
+    name: 'Saw-Skirt & Iron Cage',
+    description:
+      'Wraps the lower footplate in barbed steel girders and spinning saw-fenders that shred zombies touching the hull.',
+    baseMaxLevel: 4,
+    costs: [130, 240, 390, 600, 880],
+    effectSummary: (lvl) =>
+      lvl === 0
+        ? 'Exposed running boards'
+        : `Lv ${lvl}: ${24 + lvl * 22} thorns dmg on contact, -${lvl * 8}% acid damage`,
+  },
+  siegeMortar: {
+    id: 'siegeMortar',
+    name: 'Foredeck Siege Howitzer',
+    description:
+      'Installs a heavy iron bunker-buster mortar on the forward deck that lobs high-explosive shells into thick packs.',
+    baseMaxLevel: 4,
+    costs: [260, 440, 680, 980, 1360],
+    effectSummary: (lvl) =>
+      lvl === 0
+        ? 'No siege artillery mounted'
+        : `Lv ${lvl}: Long-range barrage (${105 + lvl * 48} AoE dmg every ${Math.max(1.4, 3.6 - lvl * 0.44).toFixed(1)}s)`,
   },
 };
 
@@ -219,14 +381,9 @@ export const PIXELS_PER_METER = 16;
 export const LOOP_CIRCUMFERENCE_METERS = 7200;
 export const LOOP_CIRCUMFERENCE_PX =
   LOOP_CIRCUMFERENCE_METERS * PIXELS_PER_METER;
-export const STATION_INTERACT_RADIUS = 265;
-export const MAX_ACTIVE_CARGO = 2;
+export const STATION_INTERACT_RADIUS = 275;
+export const CAMERA_ZOOM = 0.72; // Larger tactical view (~1.39x wider & taller)
 export const HOPETOWN_DEFENSE_COSTS = [280, 520, 820];
-
-// Circular SVG chart geometry (viewBox 0 0 100 100)
-export const RING_CHART_CX = 50;
-export const RING_CHART_CY = 50;
-export const RING_CHART_R = 37;
 
 export function wrapMeters(meters: number): number {
   const m = meters % LOOP_CIRCUMFERENCE_METERS;
@@ -239,8 +396,8 @@ export function wrapPx(px: number): number {
 }
 
 /**
- * Shortest signed distance in pixels from `fromPx` to `targetModPx` around the circular loop.
- * Positive = Clockwise (drive D), Negative = Counter-Clockwise (reverse A).
+ * Shortest signed distance in pixels from `fromPx` to `targetModPx` around the continuous loop.
+ * Positive = Forward (drive D), Negative = Reverse (drive A).
  */
 export function signedRingDeltaPx(fromPx: number, targetModPx: number): number {
   const fromMod = wrapPx(fromPx);
@@ -252,8 +409,7 @@ export function signedRingDeltaPx(fromPx: number, targetModPx: number): number {
 }
 
 /**
- * Shortest signed distance in meters from `fromMeters` to `targetMeters` around the 7,200m ring.
- * Positive = Clockwise (drive D), Negative = Counter-Clockwise (reverse A).
+ * Shortest signed distance in meters from `fromMeters` to `targetMeters` around the 7,200m continuous loop.
  */
 export function signedRingDeltaMeters(
   fromMeters: number,
@@ -268,28 +424,224 @@ export function signedRingDeltaMeters(
   return Math.round(delta);
 }
 
+// =========================================================================
+// ORGANIC CONTINUOUS CLOSED-LOOP RAILWAY SPLINE (NOT A PERFECT CIRCLE)
+// Winding wasteland trunk line with curves, valleys, ridges & river bridges
+// ViewBox coordinates roughly spanning X: 0..160, Y: 0..108
+// =========================================================================
+const LOOP_CONTROL_POINTS: Array<[number, number]> = [
+  [36, 17],  // 0m North Railhead
+  [64, 13],  // Northern ridge bend
+  [98, 22],  // Millbrook valley dip
+  [129, 17], // Ironworks bluff
+  [146, 35], // East Rustbelt sweeping bend
+  [136, 56], // Redwater gorge crossing
+  [148, 78], // Southeast Coalridge headland
+  [124, 92], // Foundry southern approach
+  [90, 86],  // HopeTown basin sanctuary
+  [62, 95],  // Bramblewood southern loop
+  [31, 88],  // Cinder Ridge bend
+  [15, 73],  // Grand Trainyard / Ordnance western turn
+  [26, 54],  // Saltflats inland curve
+  [13, 36],  // Blackwater rapids highland
+  [21, 21],  // Pinecrest / St. Jude return
+];
+
+interface SplineSample {
+  x: number;
+  y: number;
+  s: number; // cumulative arc length
+  tx: number; // unit tangent X
+  ty: number; // unit tangent Y
+  nx: number; // outward normal X
+  ny: number; // outward normal Y
+}
+
+function catmullRom(
+  p0: [number, number],
+  p1: [number, number],
+  p2: [number, number],
+  p3: [number, number],
+  t: number
+): [number, number] {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  const x =
+    0.5 *
+    (2 * p1[0] +
+      (-p0[0] + p2[0]) * t +
+      (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 +
+      (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3);
+  const y =
+    0.5 *
+    (2 * p1[1] +
+      (-p0[1] + p2[1]) * t +
+      (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 +
+      (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3);
+  return [x, y];
+}
+
+const LOOP_SAMPLES: SplineSample[] = (() => {
+  const n = LOOP_CONTROL_POINTS.length;
+  const stepsPerSeg = 24;
+  const rawPts: Array<[number, number]> = [];
+  for (let i = 0; i < n; i++) {
+    const p0 = LOOP_CONTROL_POINTS[(i - 1 + n) % n];
+    const p1 = LOOP_CONTROL_POINTS[i];
+    const p2 = LOOP_CONTROL_POINTS[(i + 1) % n];
+    const p3 = LOOP_CONTROL_POINTS[(i + 2) % n];
+    for (let st = 0; st < stepsPerSeg; st++) {
+      rawPts.push(catmullRom(p0, p1, p2, p3, st / stepsPerSeg));
+    }
+  }
+
+  const samples: SplineSample[] = [];
+  let accum = 0;
+  for (let i = 0; i < rawPts.length; i++) {
+    const cur = rawPts[i];
+    const prev = rawPts[(i - 1 + rawPts.length) % rawPts.length];
+    const next = rawPts[(i + 1) % rawPts.length];
+    if (i > 0) {
+      accum += Math.hypot(cur[0] - prev[0], cur[1] - prev[1]);
+    }
+    const dx = next[0] - prev[0];
+    const dy = next[1] - prev[1];
+    const len = Math.hypot(dx, dy) || 1;
+    const tx = dx / len;
+    const ty = dy / len;
+    // Clockwise path in screen coords (Y down): outward normal is (ty, -tx)
+    samples.push({
+      x: cur[0],
+      y: cur[1],
+      s: accum,
+      tx,
+      ty,
+      nx: ty,
+      ny: -tx,
+    });
+  }
+  const last = rawPts[rawPts.length - 1];
+  const first = rawPts[0];
+  const totalLen = accum + Math.hypot(first[0] - last[0], first[1] - last[1]);
+  // Normalize s to [0, 1)
+  for (const smp of samples) {
+    smp.s /= totalLen;
+  }
+  return samples;
+})();
+
+export const ORGANIC_LOOP_SVG_PATH: string = (() => {
+  if (LOOP_SAMPLES.length === 0) return '';
+  let d = `M ${LOOP_SAMPLES[0].x.toFixed(2)} ${LOOP_SAMPLES[0].y.toFixed(2)}`;
+  for (let i = 1; i < LOOP_SAMPLES.length; i += 2) {
+    d += ` L ${LOOP_SAMPLES[i].x.toFixed(2)} ${LOOP_SAMPLES[i].y.toFixed(2)}`;
+  }
+  d += ' Z';
+  return d;
+})();
+
 /**
- * Projects a meter position along the 7,200m ring onto the circular SVG map.
- * 0m (Ashlands Railhead Spawn) sits at 12 o'clock (-PI/2) and proceeds clockwise.
+ * Projects any meter position along the 7,200 m continuous winding railway onto the SVG map.
  */
 export function getRingChartCoords(
   meters: number,
-  radiusOffset = 0
-): { x: number; y: number; angleRad: number } {
-  const wrapped = wrapMeters(meters);
-  const angleRad =
-    -Math.PI / 2 + (wrapped / LOOP_CIRCUMFERENCE_METERS) * Math.PI * 2;
-  const r = RING_CHART_R + radiusOffset;
+  normalOffset = 0
+): { x: number; y: number; nx: number; ny: number; tx: number; ty: number } {
+  const frac = wrapMeters(meters) / LOOP_CIRCUMFERENCE_METERS;
+  // Binary search in LOOP_SAMPLES by normalized arc-length s
+  let lo = 0;
+  let hi = LOOP_SAMPLES.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (LOOP_SAMPLES[mid].s <= frac) lo = mid;
+    else hi = mid - 1;
+  }
+  const a = LOOP_SAMPLES[lo];
+  const b = LOOP_SAMPLES[(lo + 1) % LOOP_SAMPLES.length];
+  const sEnd = lo === LOOP_SAMPLES.length - 1 ? 1 : b.s;
+  const span = Math.max(1e-6, sEnd - a.s);
+  const t = Math.max(0, Math.min(1, (frac - a.s) / span));
+
+  const x = a.x + (b.x - a.x) * t;
+  const y = a.y + (b.y - a.y) * t;
+  const nx = a.nx + (b.nx - a.nx) * t;
+  const ny = a.ny + (b.ny - a.ny) * t;
+  const nLen = Math.hypot(nx, ny) || 1;
+  const ux = nx / nLen;
+  const uy = ny / nLen;
+
   return {
-    x: RING_CHART_CX + Math.cos(angleRad) * r,
-    y: RING_CHART_CY + Math.sin(angleRad) * r,
-    angleRad,
+    x: x + ux * normalOffset,
+    y: y + uy * normalOffset,
+    nx: ux,
+    ny: uy,
+    tx: a.tx,
+    ty: a.ty,
   };
 }
 
 export function getWaveZombieCount(wave: number): number {
   return 10 + Math.max(0, wave - 1) * 4;
 }
+
+// 5 Major Wasteland Rivers & Railway Bridges placed cleanly between stations
+export const RIVER_CROSSINGS: RiverCrossingDefinition[] = [
+  {
+    id: 'millbrook_canal',
+    name: 'Millbrook Canal River',
+    distanceMeters: 575,
+    worldX: 575 * PIXELS_PER_METER,
+    widthPx: 250,
+    bridgeStyle: 'stone',
+    waterColor: '#24414B',
+    shallowColor: '#365C68',
+    angleOffset: 0.12,
+  },
+  {
+    id: 'redwater_gorge',
+    name: 'Redwater Gorge River',
+    distanceMeters: 1790,
+    worldX: 1790 * PIXELS_PER_METER,
+    widthPx: 320,
+    bridgeStyle: 'truss',
+    waterColor: '#3C3230',
+    shallowColor: '#56433E',
+    angleOffset: -0.15,
+  },
+  {
+    id: 'coal_creek',
+    name: 'Coal Creek Ravine',
+    distanceMeters: 2680,
+    worldX: 2680 * PIXELS_PER_METER,
+    widthPx: 230,
+    bridgeStyle: 'trestle',
+    waterColor: '#253942',
+    shallowColor: '#35505C',
+    angleOffset: 0.1,
+  },
+  {
+    id: 'hope_river',
+    name: 'Hope Valley River',
+    distanceMeters: 4000,
+    worldX: 4000 * PIXELS_PER_METER,
+    widthPx: 340,
+    bridgeStyle: 'steel',
+    waterColor: '#224552',
+    shallowColor: '#356878',
+    angleOffset: -0.09,
+  },
+  {
+    id: 'blackwater_rapids',
+    name: 'Blackwater Rapids',
+    distanceMeters: 5830,
+    worldX: 5830 * PIXELS_PER_METER,
+    widthPx: 290,
+    bridgeStyle: 'truss',
+    waterColor: '#1E333E',
+    shallowColor: '#2E4D5C',
+    angleOffset: 0.14,
+  },
+];
 
 export const LOCATION_ORDER: LocationId[] = [
   'ashford_siding',
@@ -303,6 +655,7 @@ export const LOCATION_ORDER: LocationId[] = [
   'hopetown',
   'bramblewood_town',
   'cinder_warehouse',
+  'grand_trainyard',
   'ordnance_outpost',
   'saltflats_town',
   'blackwater_warehouse',
@@ -341,10 +694,10 @@ export const LOCATIONS: Record<LocationId, MapLocationDefinition> = {
     groundTint: '#2E2B27',
     dustTint: '#3A3530',
     description:
-      'A weathered brick signal box along the northern curve of the ring. A stranded rail surveyor signals from the timber platform.',
+      'A weathered brick signal box along the northern ridge. A stranded rail surveyor signals from the timber platform.',
     npcId: 'survivor',
     npcName: 'Eli Vance',
-    npcRole: 'Survivor · Ring Navigator',
+    npcRole: 'Survivor · Route Navigator',
   }),
   millbrook_town: makeLocation({
     id: 'millbrook_town',
@@ -352,10 +705,10 @@ export const LOCATIONS: Record<LocationId, MapLocationDefinition> = {
     subtitle: '780 m · Trading Town',
     kind: 'town',
     distanceMeters: 780,
-    groundTint: '#2C2D27',
-    dustTint: '#393B32',
+    groundTint: '#2B2E28',
+    dustTint: '#383C33',
     description:
-      'A fortified timber-mill settlement built beside the old canal trestle. Merchants pay top brass to haul milled planks and grain around the ring.',
+      'A fortified timber-mill settlement just past the Millbrook Canal bridge. Pays 800–1,000 coins to haul lumber and grain across the network.',
     npcId: 'merchant',
     npcName: 'Clara Finch',
     npcRole: 'Stationmaster · Freight Broker',
@@ -379,13 +732,13 @@ export const LOCATIONS: Record<LocationId, MapLocationDefinition> = {
   rustbelt_switchyard: makeLocation({
     id: 'rustbelt_switchyard',
     name: 'Rustbelt Switchyard',
-    subtitle: '1,560 m · Raider Outpost',
+    subtitle: '1,540 m · Raider Outpost',
     kind: 'outpost',
-    distanceMeters: 1560,
+    distanceMeters: 1540,
     groundTint: '#312A24',
     dustTint: '#41352C',
     description:
-      'A sprawling eastern junction of derailed boxcars. A seasoned lockbreaker camps beside an oil-drum fire.',
+      'A sprawling eastern junction of derailed boxcars above Redwater Gorge. A seasoned lockbreaker camps beside an oil-drum fire.',
     npcId: 'pillager',
     npcName: 'Krag Rusk',
     npcRole: 'Pillager · Warehouse Raider',
@@ -393,13 +746,13 @@ export const LOCATIONS: Record<LocationId, MapLocationDefinition> = {
   redwater_town: makeLocation({
     id: 'redwater_town',
     name: 'Redwater Junction',
-    subtitle: '2,020 m · Trading Town',
+    subtitle: '2,040 m · Trading Town',
     kind: 'town',
-    distanceMeters: 2020,
+    distanceMeters: 2040,
     groundTint: '#312926',
     dustTint: '#423632',
     description:
-      'An iron-oxide pump town perched over deep artesian wells. Trades heavy copper piping and pressure valves with every town on the circuit.',
+      'An iron-oxide pump town past the Redwater iron truss bridge. Trades heavy copper piping and pressure valves across all 6 towns.',
     npcId: 'merchant',
     npcName: 'Tomas Hale',
     npcRole: 'Dispatcher · Waterworks Guild',
@@ -414,7 +767,7 @@ export const LOCATIONS: Record<LocationId, MapLocationDefinition> = {
     groundTint: '#292B28',
     dustTint: '#353933',
     description:
-      'A stone locomotive shed on the southeast arc with an overhead hoist and pressurized boiler valves manned by a veteran railway mechanic.',
+      'A stone locomotive shed before Coal Creek trestle with an overhead hoist manned by a veteran railway mechanic.',
     npcId: 'mechanic',
     npcName: 'Hilda Greaves',
     npcRole: 'Mechanic · Field Repairs',
@@ -422,13 +775,13 @@ export const LOCATIONS: Record<LocationId, MapLocationDefinition> = {
   coalridge_town: makeLocation({
     id: 'coalridge_town',
     name: 'Coalridge Township',
-    subtitle: '2,900 m · Trading Town',
+    subtitle: '2,920 m · Trading Town',
     kind: 'town',
-    distanceMeters: 2900,
+    distanceMeters: 2920,
     groundTint: '#262524',
     dustTint: '#353230',
     description:
-      'A soot-stained mining town cut into black shale hills. Pays 800–1,000 coins to locomotive crews willing to haul anthracite coal and iron ingots.',
+      'A soot-stained mining town cut into black shale hills. Pays 800–1,000 coins to locomotive crews hauling anthracite coal and smelted ingots.',
     npcId: 'merchant',
     npcName: 'Gideon Moss',
     npcRole: 'Foreman · Mining Syndicate',
@@ -452,13 +805,13 @@ export const LOCATIONS: Record<LocationId, MapLocationDefinition> = {
   hopetown: makeLocation({
     id: 'hopetown',
     name: 'HopeTown',
-    subtitle: '3,760 m · Sheltered Sanctuary',
+    subtitle: '3,740 m · Sheltered Sanctuary',
     kind: 'hopetown',
-    distanceMeters: 3760,
+    distanceMeters: 3740,
     groundTint: '#2A2C2E',
     dustTint: '#393C3F',
     description:
-      'A scarred civilian refuge at the southern crown of the ring. Its outer blast walls and sandbag lines lie shattered from past sieges, and townspeople shelter inside concrete bunkers—yet every day they pool brass coins and relief goods for any friendly locomotive that passes.',
+      'A scarred civilian refuge overlooking Hope Valley River. Its outer blast walls lie shattered from past sieges, and townspeople hide inside concrete bunkers—yet every day they pool brass coins and relief goods for friendly locomotives.',
     npcId: 'warden',
     npcName: 'Mayor Evelyn Brooks',
     npcRole: 'HopeTown Warden · Daily Supplies',
@@ -466,13 +819,13 @@ export const LOCATIONS: Record<LocationId, MapLocationDefinition> = {
   bramblewood_town: makeLocation({
     id: 'bramblewood_town',
     name: 'Bramblewood Halt',
-    subtitle: '4,240 m · Trading Town',
+    subtitle: '4,260 m · Trading Town',
     kind: 'town',
-    distanceMeters: 4240,
+    distanceMeters: 4260,
     groundTint: '#272C26',
     dustTint: '#343D33',
     description:
-      'A terraced greenhouse village wrapped in thorn hedges southwest of HopeTown. Exports filtered water barrels and medicinal herb chests.',
+      'A terraced greenhouse village across the Hope Valley steel bridge. Exports filtered water barrels and medicinal herb chests.',
     npcId: 'merchant',
     npcName: 'Nadia Okafor',
     npcRole: 'Merchant · Apothecary Yard',
@@ -481,9 +834,9 @@ export const LOCATIONS: Record<LocationId, MapLocationDefinition> = {
   cinder_warehouse: makeLocation({
     id: 'cinder_warehouse',
     name: 'Cinder Ridge Freight Yard',
-    subtitle: '4,680 m · Tier 2 Warehouse',
+    subtitle: '4,620 m · Tier 2 Warehouse',
     kind: 'warehouse',
-    distanceMeters: 4680,
+    distanceMeters: 4620,
     groundTint: '#2D2826',
     dustTint: '#3D3532',
     description:
@@ -493,16 +846,30 @@ export const LOCATIONS: Record<LocationId, MapLocationDefinition> = {
     warehouseLootMax: 410,
     warehouseRestockWaves: 2,
   }),
+  grand_trainyard: makeLocation({
+    id: 'grand_trainyard',
+    name: 'Grand Iron Trainyard',
+    subtitle: '4,960 m · Heavy Locomotive Depot',
+    kind: 'trainyard',
+    distanceMeters: 4960,
+    groundTint: '#26282C',
+    dustTint: '#35383E',
+    description:
+      'A massive surviving railway roundhouse with an iron turntable and gantry cranes. Purchase late-game locomotives—the E1 (Gray), Caledonian 812 Class, and GWR Pannier Tank—for serious coin.',
+    npcId: 'trainmaster',
+    npcName: 'Master Owen Bell',
+    npcRole: 'Chief Wright · Locomotive Dealer',
+  }),
   ordnance_outpost: makeLocation({
     id: 'ordnance_outpost',
     name: 'Ordnance Bunker',
-    subtitle: '5,100 m · Military Outpost',
+    subtitle: '5,290 m · Military Outpost',
     kind: 'outpost',
-    distanceMeters: 5100,
+    distanceMeters: 5290,
     groundTint: '#27282A',
     dustTint: '#35373B',
     description:
-      'A reinforced artillery casemate guarding the western rail curve. A former railway armorer maintains spare magazines and rapid-load racks.',
+      'A reinforced artillery casemate along the western highland bend. A former railway armorer maintains spare magazines and rapid-load racks.',
     npcId: 'ordnance',
     npcName: 'Sgt. Victor Korr',
     npcRole: 'Armorer · Reload & Damage Crew',
@@ -510,13 +877,13 @@ export const LOCATIONS: Record<LocationId, MapLocationDefinition> = {
   saltflats_town: makeLocation({
     id: 'saltflats_town',
     name: 'Saltflats Market',
-    subtitle: '5,520 m · Trading Town',
+    subtitle: '5,600 m · Trading Town',
     kind: 'town',
-    distanceMeters: 5520,
+    distanceMeters: 5600,
     groundTint: '#302E29',
     dustTint: '#423E36',
     description:
-      'A windswept alkali rail bazaar where dry-cured rations and industrial salt sacks are loaded onto armored freight tenders.',
+      'A windswept alkali rail bazaar before Blackwater Rapids where dry-cured rations and industrial salt sacks are loaded onto freight cars.',
     npcId: 'merchant',
     npcName: 'Marek Novak',
     npcRole: 'Broker · Saltflats Exchange',
@@ -525,13 +892,13 @@ export const LOCATIONS: Record<LocationId, MapLocationDefinition> = {
   blackwater_warehouse: makeLocation({
     id: 'blackwater_warehouse',
     name: 'Blackwater Munitions Vault',
-    subtitle: '5,960 m · Tier 3 Warehouse',
+    subtitle: '6,060 m · Tier 3 Warehouse',
     kind: 'warehouse',
-    distanceMeters: 5960,
+    distanceMeters: 6060,
     groundTint: '#25292E',
     dustTint: '#323840',
     description:
-      'An armored military railhead bunker along the northwest curve. Stores the largest war-chest coin haul and full ordnance restocks.',
+      'An armored military railhead bunker past the Blackwater truss bridge. Stores the largest war-chest coin haul and full ordnance restocks.',
     warehouseTier: 3,
     warehouseLootMin: 440,
     warehouseLootMax: 550,
@@ -540,11 +907,11 @@ export const LOCATIONS: Record<LocationId, MapLocationDefinition> = {
   pinecrest_town: makeLocation({
     id: 'pinecrest_town',
     name: 'Pinecrest Depot',
-    subtitle: '6,380 m · Trading Town',
+    subtitle: '6,440 m · Trading Town',
     kind: 'town',
-    distanceMeters: 6380,
-    groundTint: '#272B29',
-    dustTint: '#353B38',
+    distanceMeters: 6440,
+    groundTint: '#272C29',
+    dustTint: '#353D39',
     description:
       'A highland logging and machine-tool town perched on the northwest ridge. Contracts high-paying deliveries of refined oil and precision gauges.',
     npcId: 'merchant',
@@ -555,9 +922,9 @@ export const LOCATIONS: Record<LocationId, MapLocationDefinition> = {
   clinic_outpost: makeLocation({
     id: 'clinic_outpost',
     name: 'St. Jude Field Clinic',
-    subtitle: '6,800 m · Medical Outpost',
+    subtitle: '6,820 m · Medical Outpost',
     kind: 'outpost',
-    distanceMeters: 6800,
+    distanceMeters: 6820,
     groundTint: '#282C2D',
     dustTint: '#363C3E',
     description:
@@ -601,7 +968,7 @@ export function calculateCargoPayout(
   const a = LOCATIONS[originId].distanceMeters;
   const b = LOCATIONS[destinationId].distanceMeters;
   const dist = Math.abs(signedRingDeltaMeters(a, b));
-  // Shortest distance on a 7200m ring ranges roughly 800m..3600m -> maps cleanly to 800..1000 Coins
+  // Shortest distance on a 7200m continuous loop maps cleanly to 800..1000 Coins
   const ratio = Math.max(0, Math.min(1, (dist - 800) / 2800));
   return Math.round((800 + ratio * 200) / 10) * 10;
 }
@@ -616,13 +983,18 @@ export function getWeaponStats(
   const dmgBoost = ordnanceAboard ? 1.15 : 1;
   const reloadScale = ordnanceAboard ? 0.75 : 1;
   return {
-    damage: Math.round((def.baseDamage + def.damagePerLevel * lvlIndex) * dmgBoost),
+    damage: Math.round(
+      (def.baseDamage + def.damagePerLevel * lvlIndex) * dmgBoost
+    ),
     fireIntervalMs: Math.max(
       55,
       def.fireIntervalMs - def.fireIntervalStepMs * lvlIndex
     ),
     magSize: def.magSize + def.magPerLevel * lvlIndex,
-    reloadMs: Math.max(420, Math.round((def.reloadMs - lvlIndex * 85) * reloadScale)),
+    reloadMs: Math.max(
+      420,
+      Math.round((def.reloadMs - lvlIndex * 85) * reloadScale)
+    ),
     pellets: def.pellets + (id === 'shotgun' && level >= 3 ? level - 2 : 0),
     pierce: def.pierce + (id === 'rifle' && level >= 3 ? level - 2 : 0),
     explosiveRadius:
@@ -634,6 +1006,42 @@ export function getWeaponStats(
   };
 }
 
-export function getMaxHullHp(boilerArmorLevel: number): number {
-  return 140 + boilerArmorLevel * 55;
+export function getMaxTrainUpgradeLevel(
+  id: TrainUpgradeId,
+  locomotiveId: LocomotiveId
+): number {
+  return (
+    TRAIN_UPGRADES[id].baseMaxLevel +
+    LOCOMOTIVES[locomotiveId].extraUpgradeLevels
+  );
+}
+
+export function getMaxHullHp(
+  boilerArmorLevel: number,
+  locomotiveId: LocomotiveId = 'e2'
+): number {
+  return 140 + LOCOMOTIVES[locomotiveId].bonusHullHp + boilerArmorLevel * 65;
+}
+
+export function getLocomotiveMaxSpeedKmh(
+  locomotiveId: LocomotiveId,
+  steamBoilerLevel: number
+): number {
+  const loco = LOCOMOTIVES[locomotiveId];
+  if (loco.maxSpeedKmhOverride !== null) {
+    return loco.maxSpeedKmhOverride;
+  }
+  return 78 + steamBoilerLevel * 18;
+}
+
+export function getLocomotiveMaxForwardPxPerSec(
+  locomotiveId: LocomotiveId,
+  steamBoilerLevel: number
+): number {
+  const kmh = getLocomotiveMaxSpeedKmh(locomotiveId, steamBoilerLevel);
+  // 78 km/h ~= 330 px/s; 230 km/h ~= 973 px/s -> let's map cleanly with slight high-speed curve so 230 km/h feels blazing fast yet controllable!
+  if (LOCOMOTIVES[locomotiveId].maxSpeedKmhOverride !== null) {
+    return 760 + steamBoilerLevel * 24;
+  }
+  return 330 + steamBoilerLevel * 72;
 }

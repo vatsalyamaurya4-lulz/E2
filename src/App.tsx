@@ -21,10 +21,18 @@ import { WorldMapModal } from './components/WorldMapModal';
 import { LocationInteractModal } from './components/LocationInteractModal';
 import { soundEngine } from './game/audio';
 import type { IronLineEngine } from './game/engine';
+import {
+  deleteSaveSlot,
+  listSaveSlots,
+  writeSaveSlot,
+} from './game/saves';
 import type {
   GameState,
   HudSnapshot,
   LocationId,
+  LocomotiveId,
+  SaveGameData,
+  SaveSlotSummary,
   TrainUpgradeId,
   WeaponId,
 } from './game/types';
@@ -57,7 +65,8 @@ function CrashDebugOverlay({
       '',
       'Loaded Files:',
       ...loadLog.map(
-        (e) => `- [${e.status.toUpperCase()}] ${e.filePath} (${e.durationMs ?? 0}ms): ${e.detail}`
+        (e) =>
+          `- [${e.status.toUpperCase()}] ${e.filePath} (${e.durationMs ?? 0}ms): ${e.detail}`
       ),
     ].join('\n');
     navigator.clipboard
@@ -164,13 +173,21 @@ function IronLineGame({
 
   const [gameState, setGameState] = useState<GameState>('TITLE_MENU');
   const [muted, setMuted] = useState(false);
+  const [saveSlots, setSaveSlots] = useState<SaveSlotSummary[]>(() =>
+    listSaveSlots()
+  );
   const [hud, setHud] = useState<HudSnapshot>(() =>
     engineRef.current!.getHudSnapshot()
   );
 
   useEffect(() => {
     const engine = new bundle.EngineClass({
-      onStateChange: (next) => setGameState(next),
+      onStateChange: (next) => {
+        setGameState(next);
+        if (next === 'TITLE_MENU') {
+          setSaveSlots(listSaveSlots());
+        }
+      },
       onHudSync: (snapshot) => setHud(snapshot),
     });
     engineRef.current = engine;
@@ -295,6 +312,32 @@ function IronLineGame({
     engineRef.current?.startNewGame();
   }, []);
 
+  const handleLoadSave = useCallback((data: SaveGameData) => {
+    engineRef.current?.loadFromSave(data);
+  }, []);
+
+  const handleSaveSlot = useCallback((slotId: string, label: string) => {
+    engineRef.current?.saveToSlot(slotId, label);
+    setSaveSlots(listSaveSlots());
+  }, []);
+
+  const handleDeleteSave = useCallback((slotId: string) => {
+    setSaveSlots(deleteSaveSlot(slotId));
+  }, []);
+
+  const handleImportSave = useCallback((data: SaveGameData) => {
+    setSaveSlots(writeSaveSlot('imported', data.slotLabel || 'Imported Save', data));
+    engineRef.current?.loadFromSave(data);
+  }, []);
+
+  const handleReturnToTitle = useCallback(() => {
+    if (engineRef.current && engineRef.current.gameState !== 'GAME_OVER') {
+      engineRef.current.autosave('Autosave · Returned to Title');
+    }
+    engineRef.current?.returnToTitleMenu();
+    setSaveSlots(listSaveSlots());
+  }, []);
+
   const handleTogglePause = useCallback(() => {
     engineRef.current?.togglePause();
   }, []);
@@ -317,6 +360,11 @@ function IronLineGame({
 
   const handleBuyTrainUpgrade = useCallback((id: TrainUpgradeId) => {
     engineRef.current?.buyTrainUpgrade(id);
+  }, []);
+
+  const handleBuyOrSelectLocomotive = useCallback((id: LocomotiveId) => {
+    engineRef.current?.buyOrSelectLocomotive(id);
+    setSaveSlots(listSaveSlots());
   }, []);
 
   const handleRepairTrain = useCallback(() => {
@@ -381,6 +429,7 @@ function IronLineGame({
 
   const handleDeliverCargo = useCallback(() => {
     engineRef.current?.deliverCargoAtNearbyTown();
+    setSaveSlots(listSaveSlots());
   }, []);
 
   const handleAbandonCargo = useCallback((contractId: string) => {
@@ -412,8 +461,12 @@ function IronLineGame({
         <TitleScreen
           highScore={hud.highScore}
           muted={muted}
+          saveSlots={saveSlots}
           onToggleMute={handleToggleMute}
-          onStart={handleStart}
+          onStartNew={handleStart}
+          onLoadSave={handleLoadSave}
+          onDeleteSave={handleDeleteSave}
+          onImportSave={handleImportSave}
         />
       )}
 
@@ -456,6 +509,7 @@ function IronLineGame({
         <LocationInteractModal
           hud={hud}
           onClose={handleCloseWorkshop}
+          onBuyOrSelectLocomotive={handleBuyOrSelectLocomotive}
           onRecruitSurvivor={handleRecruitSurvivor}
           onRecruitPillager={handleRecruitPillager}
           onRecruitOrdnance={handleRecruitOrdnance}
@@ -477,14 +531,21 @@ function IronLineGame({
 
       {gameState === 'PAUSED' && (
         <PauseOverlay
+          hud={hud}
           onResume={handleTogglePause}
           onOpenWorkshop={handleOpenWorkshop}
+          onSaveSlot={handleSaveSlot}
+          onReturnToTitle={handleReturnToTitle}
           onRestart={handleStart}
         />
       )}
 
       {gameState === 'GAME_OVER' && (
-        <GameOverModal hud={hud} onPlayAgain={handleStart} />
+        <GameOverModal
+          hud={hud}
+          onPlayAgain={handleStart}
+          onReturnToTitle={handleReturnToTitle}
+        />
       )}
     </main>
   );

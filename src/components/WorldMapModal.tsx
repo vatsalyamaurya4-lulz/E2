@@ -5,10 +5,10 @@ import {
   isWarehouseStocked,
   LOCATION_ORDER,
   LOCATIONS,
+  LOCOMOTIVES,
   LOOP_CIRCUMFERENCE_METERS,
-  RING_CHART_CX,
-  RING_CHART_CY,
-  RING_CHART_R,
+  ORGANIC_LOOP_SVG_PATH,
+  RIVER_CROSSINGS,
   signedRingDeltaMeters,
 } from '../game/catalog';
 import type { HudSnapshot, LocationId } from '../game/types';
@@ -21,6 +21,7 @@ import {
   PackageIcon,
   ShieldIcon,
   SunIcon,
+  TrainIcon,
   TruckIcon,
   UserIcon,
 } from './Icons';
@@ -32,7 +33,6 @@ interface WorldMapModalProps {
   onInteractHere: () => void;
 }
 
-// Map viewBox is -18..118 (136x136) centered around (50, 50) so all 16 radial labels fit cleanly
 const SHORT_MAP_LABELS: Record<LocationId, string> = {
   ashford_siding: 'Ashford',
   millbrook_town: 'Millbrook',
@@ -45,11 +45,12 @@ const SHORT_MAP_LABELS: Record<LocationId, string> = {
   hopetown: 'HopeTown',
   bramblewood_town: 'Bramblewood',
   cinder_warehouse: 'Cinder Ridge',
+  grand_trainyard: 'Trainyard',
   ordnance_outpost: 'Ordnance',
   saltflats_town: 'Saltflats',
   blackwater_warehouse: 'Blackwater',
   pinecrest_town: 'Pinecrest',
-  clinic_outpost: 'St. Jude Clinic',
+  clinic_outpost: 'St. Jude',
 };
 
 export function WorldMapModal({
@@ -69,6 +70,7 @@ export function WorldMapModal({
   const isNearby = selectedId === hud.nearbyLocationId;
   const isWaypoint = selectedId === hud.waypointLocationId;
   const isIntermission = hud.wavePhase === 'COOLDOWN';
+  const activeLoco = LOCOMOTIVES[hud.locomotiveId];
 
   const trainPt = getRingChartCoords(hud.trainPositionMeters);
   const spawnPt = getRingChartCoords(0);
@@ -81,8 +83,8 @@ export function WorldMapModal({
   const directionText = isNearby
     ? 'Alongside Platform Now'
     : deltaMeters >= 0
-      ? `${absMeters.toLocaleString()} m Clockwise (Drive D)`
-      : `${absMeters.toLocaleString()} m Counter-CW (Reverse A)`;
+      ? `${absMeters.toLocaleString()} m Ahead (Drive D)`
+      : `${absMeters.toLocaleString()} m Astern (Reverse A)`;
 
   const selectedStocked =
     selected.kind === 'warehouse'
@@ -105,18 +107,18 @@ export function WorldMapModal({
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#F2EDE4]/10 px-6 py-4">
           <div>
             <h2 className="font-display text-3xl font-bold tracking-tight text-[#F6F2EA]">
-              Iron Ring Railway Navigation Chart
+              Wasteland Trunk Line Navigation Chart
             </h2>
             <p className="mt-0.5 text-sm text-[#AFA598]">
-              7,200 m closed circular loop · 16 locations including HopeTown &amp; 6
-              trading towns · Drive D (Clockwise) or A (Counter-CW).
+              7,200 m continuous non-stop railway loop · 17 stops, 5 river bridges,
+              HopeTown, 6 trading towns &amp; Grand Iron Trainyard.
             </p>
           </div>
 
           <div className="flex items-center gap-5">
             <div className="text-right">
               <div className="text-xs text-[#AFA598]">
-                Day {hud.day} · Ring Position
+                Day {hud.day} · {activeLoco.shortName} Position
               </div>
               <div className="font-mono text-sm font-semibold text-[#F5BE49] tabular-nums">
                 {hud.trainPositionMeters.toLocaleString()} m /{' '}
@@ -137,14 +139,16 @@ export function WorldMapModal({
 
         {/* Main 2-Column Body */}
         <div className="grid flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-12">
-          {/* Left: Circular Railway Chart */}
+          {/* Left: Organic Continuous Winding Railway Chart */}
           <div className="relative border-b border-[#F2EDE4]/10 bg-[#151412] p-5 lg:col-span-7 lg:border-r lg:border-b-0">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#A99F91]">
-              <span>Click any stop on the ring to inspect or pin a waypoint</span>
+              <span>Click any stop along the continuous loop to inspect or pin a waypoint</span>
               <div className="flex flex-wrap items-center gap-2.5 font-mono">
                 <span className="text-[#5CD6CE]">HopeTown</span>
                 <span aria-hidden="true" className="text-[#565048]">·</span>
                 <span className="text-[#F5BE49]">6 Towns</span>
+                <span aria-hidden="true" className="text-[#565048]">·</span>
+                <span className="text-[#9AC6FF]">Trainyard</span>
                 <span aria-hidden="true" className="text-[#565048]">·</span>
                 <span className="text-[#6BE694]">Outposts</span>
                 <span aria-hidden="true" className="text-[#565048]">·</span>
@@ -152,53 +156,86 @@ export function WorldMapModal({
               </div>
             </div>
 
-            <div className="relative mx-auto aspect-square max-h-[540px] w-full overflow-hidden rounded-md border border-[#F2EDE4]/10 bg-[#1B1916]">
+            <div className="relative mx-auto aspect-[16/10.5] max-h-[540px] w-full overflow-hidden rounded-md border border-[#F2EDE4]/10 bg-[#1B1916]">
               <svg
-                viewBox="-22 -18 144 136"
+                viewBox="-18 -10 196 128"
                 preserveAspectRatio="xMidYMid meet"
                 className="h-full w-full select-none"
                 role="img"
-                aria-label="Circular 7200 meter wasteland railway loop showing live E2 position, HopeTown, 6 trading towns, outposts, and warehouses"
+                aria-label="Continuous winding 7200 meter wasteland railway loop showing rivers, bridges, locomotive position, HopeTown, Grand Iron Trainyard, 6 trading towns, outposts, and warehouses"
               >
-                {/* Concentric survey rings & crosshairs */}
+                {/* Survey gridlines */}
                 <g
                   fill="none"
-                  stroke="rgba(242, 237, 228, 0.05)"
-                  strokeWidth="0.3"
+                  stroke="rgba(242, 237, 228, 0.045)"
+                  strokeWidth="0.35"
                 >
-                  <circle cx={RING_CHART_CX} cy={RING_CHART_CY} r={14} />
-                  <circle cx={RING_CHART_CX} cy={RING_CHART_CY} r={25} />
-                  <circle cx={RING_CHART_CX} cy={RING_CHART_CY} r={49} />
-                  <line x1={RING_CHART_CX} y1={-12} x2={RING_CHART_CX} y2={112} />
-                  <line x1={-16} y1={RING_CHART_CY} x2={116} y2={RING_CHART_CY} />
+                  {[0, 32, 64, 96, 128, 160].map((gx) => (
+                    <line key={`gx-${gx}`} x1={gx} y1={-8} x2={gx} y2={116} />
+                  ))}
+                  {[0, 27, 54, 81, 108].map((gy) => (
+                    <line key={`gy-${gy}`} x1={-16} y1={gy} x2={176} y2={gy} />
+                  ))}
                 </g>
 
-                {/* Wasteland basin depression in center of the ring */}
-                <circle
-                  cx={RING_CHART_CX}
-                  cy={RING_CHART_CY}
-                  r={21}
-                  fill="rgba(28, 34, 36, 0.38)"
-                  stroke="rgba(120, 150, 155, 0.14)"
-                  strokeWidth="0.4"
-                  strokeDasharray="1.8 1.6"
-                />
+                {/* Topographic contour ridges in interior wasteland */}
+                <g
+                  fill="none"
+                  stroke="rgba(165, 148, 126, 0.09)"
+                  strokeWidth="0.45"
+                >
+                  <path d="M 48 40 C 62 32, 92 34, 108 46 C 118 55, 108 71, 86 72 C 62 73, 40 58, 48 40 Z" />
+                  <path d="M 59 46 C 70 40, 88 42, 98 50 C 103 56, 95 65, 81 65 C 67 65, 53 56, 59 46 Z" />
+                </g>
 
-                {/* Center compass & ring readout */}
+                {/* Meandering Rivers crossing the track at the 5 River Crossings */}
+                {RIVER_CROSSINGS.map((rv) => {
+                  const pt = getRingChartCoords(rv.distanceMeters);
+                  const pOuterX = pt.x + pt.nx * 24;
+                  const pOuterY = pt.y + pt.ny * 24;
+                  const pInnerX = pt.x - pt.nx * 26;
+                  const pInnerY = pt.y - pt.ny * 26;
+                  const c1x = pt.x + pt.nx * 11 + pt.tx * 7;
+                  const c1y = pt.y + pt.ny * 11 + pt.ty * 7;
+                  const c2x = pt.x - pt.nx * 12 - pt.tx * 7;
+                  const c2y = pt.y - pt.ny * 12 - pt.ty * 7;
+                  return (
+                    <g key={rv.id} pointerEvents="none">
+                      <path
+                        d={`M ${pOuterX.toFixed(1)} ${pOuterY.toFixed(1)} Q ${c1x.toFixed(1)} ${c1y.toFixed(1)} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)} Q ${c2x.toFixed(1)} ${c2y.toFixed(1)} ${pInnerX.toFixed(1)} ${pInnerY.toFixed(1)}`}
+                        fill="none"
+                        stroke={rv.shallowColor}
+                        strokeWidth="4.4"
+                        strokeLinecap="round"
+                        opacity="0.45"
+                      />
+                      <path
+                        d={`M ${pOuterX.toFixed(1)} ${pOuterY.toFixed(1)} Q ${c1x.toFixed(1)} ${c1y.toFixed(1)} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)} Q ${c2x.toFixed(1)} ${c2y.toFixed(1)} ${pInnerX.toFixed(1)} ${pInnerY.toFixed(1)}`}
+                        fill="none"
+                        stroke={rv.waterColor}
+                        strokeWidth="2.4"
+                        strokeLinecap="round"
+                        opacity="0.85"
+                      />
+                    </g>
+                  );
+                })}
+
+                {/* Center Cartographic Stamp */}
                 <g textAnchor="middle" pointerEvents="none">
                   <text
-                    x={RING_CHART_CX}
-                    y={RING_CHART_CY - 5.5}
-                    fontSize="2.5"
+                    x={80}
+                    y={46}
+                    fontSize="2.7"
                     fill="#9E9588"
                     fontFamily="monospace"
                   >
-                    IRON RING CIRCUIT
+                    CONTINUOUS TRUNK LOOP
                   </text>
                   <text
-                    x={RING_CHART_CX}
-                    y={RING_CHART_CY + 0.5}
-                    fontSize="4.6"
+                    x={80}
+                    y={52.5}
+                    fontSize="5.2"
                     fontWeight="700"
                     fill="#E5DFD5"
                     fontFamily="monospace"
@@ -206,26 +243,26 @@ export function WorldMapModal({
                     7,200 m
                   </text>
                   <text
-                    x={RING_CHART_CX}
-                    y={RING_CHART_CY + 5.5}
-                    fontSize="2.4"
+                    x={80}
+                    y={57.8}
+                    fontSize="2.6"
                     fill="#E89020"
                     fontFamily="monospace"
                   >
-                    D: Clockwise → · A: ← CCW
+                    NO DEAD ENDS · D Forward / A Reverse
                   </text>
                   <text
-                    x={RING_CHART_CX}
-                    y={RING_CHART_CY + 10}
-                    fontSize="2.3"
+                    x={80}
+                    y={62.4}
+                    fontSize="2.5"
                     fill="#6BE694"
                     fontFamily="monospace"
                   >
-                    Day {hud.day} · {hud.deliveriesCompleted} Deliveries
+                    Day {hud.day} · {hud.deliveriesCompleted} Deliveries · 5 Bridges
                   </text>
                 </g>
 
-                {/* Active Cargo Delivery dashed route chords inside the ring */}
+                {/* Active Cargo Delivery dashed route chords */}
                 {hud.activeCargo.map((cargo) => {
                   const destPt = getRingChartCoords(
                     LOCATIONS[cargo.destinationId].distanceMeters
@@ -237,72 +274,97 @@ export function WorldMapModal({
                       y1={trainPt.y}
                       x2={destPt.x}
                       y2={destPt.y}
-                      stroke="rgba(107, 230, 148, 0.45)"
-                      strokeWidth="0.65"
-                      strokeDasharray="2.0 1.4"
+                      stroke="rgba(107, 230, 148, 0.48)"
+                      strokeWidth="0.7"
+                      strokeDasharray="2.2 1.4"
                     />
                   );
                 })}
 
-                {/* CLOSED CIRCULAR RAILWAY LOOP */}
-                <circle
-                  cx={RING_CHART_CX}
-                  cy={RING_CHART_CY}
-                  r={RING_CHART_R}
+                {/* ORGANIC CLOSED CONTINUOUS RAILWAY LINE */}
+                <path
+                  d={ORGANIC_LOOP_SVG_PATH}
                   fill="none"
-                  stroke="rgba(10, 9, 8, 0.88)"
-                  strokeWidth="3.6"
+                  stroke="rgba(10, 9, 8, 0.9)"
+                  strokeWidth="4.1"
+                  strokeLinejoin="round"
                 />
-                <circle
-                  cx={RING_CHART_CX}
-                  cy={RING_CHART_CY}
-                  r={RING_CHART_R}
+                <path
+                  d={ORGANIC_LOOP_SVG_PATH}
                   fill="none"
-                  stroke="rgba(214, 198, 174, 0.34)"
-                  strokeWidth="1.9"
-                  strokeDasharray="1.0 1.4"
+                  stroke="rgba(214, 198, 174, 0.36)"
+                  strokeWidth="2.1"
+                  strokeDasharray="1.1 1.5"
                 />
-                <circle
-                  cx={RING_CHART_CX}
-                  cy={RING_CHART_CY}
-                  r={RING_CHART_R}
+                <path
+                  d={ORGANIC_LOOP_SVG_PATH}
                   fill="none"
                   stroke="#A3AAB0"
-                  strokeWidth="0.6"
+                  strokeWidth="0.65"
                 />
 
-                {/* 0m Spawn Origin Marker at 12 o'clock */}
+                {/* Railway Bridge Markers */}
+                {RIVER_CROSSINGS.map((rv) => {
+                  const pt = getRingChartCoords(rv.distanceMeters);
+                  const bx1 = pt.x - pt.tx * 2.2;
+                  const by1 = pt.y - pt.ty * 2.2;
+                  const bx2 = pt.x + pt.tx * 2.2;
+                  const by2 = pt.y + pt.ty * 2.2;
+                  return (
+                    <g key={`br-${rv.id}`} pointerEvents="none">
+                      <line
+                        x1={bx1}
+                        y1={by1}
+                        x2={bx2}
+                        y2={by2}
+                        stroke="#D8B376"
+                        strokeWidth="2.2"
+                        strokeLinecap="butt"
+                      />
+                    </g>
+                  );
+                })}
+
+                {/* 0m Railhead Origin Marker */}
                 <g pointerEvents="none">
                   <circle
                     cx={spawnPt.x}
                     cy={spawnPt.y}
-                    r={1.7}
-                    fill="#6D665C"
+                    r={1.9}
+                    fill="#7A7368"
                     stroke="#141312"
-                    strokeWidth="0.5"
+                    strokeWidth="0.55"
                   />
                   <text
-                    x={spawnPt.x}
-                    y={spawnPt.y - 3.6}
+                    x={spawnPt.x + spawnPt.nx * 5.2}
+                    y={spawnPt.y + spawnPt.ny * 5.2}
                     textAnchor="middle"
-                    fontSize="2.3"
+                    fontSize="2.5"
                     fill="#A99F91"
                     fontFamily="monospace"
                   >
-                    0m Spawn
+                    0m Start
                   </text>
                 </g>
 
-                {/* All 16 Clickable Locations around the Circle */}
+                {/* All 17 Clickable Locations along the organic loop */}
                 {LOCATION_ORDER.map((id) => {
                   const loc = LOCATIONS[id];
                   const pt = getRingChartCoords(loc.distanceMeters);
-                  const labelPt = getRingChartCoords(loc.distanceMeters, 7.6);
+                  const labelOffset =
+                    id === 'grand_trainyard' || id === 'ordnance_outpost'
+                      ? 8.5
+                      : 7.4;
+                  const labelPt = getRingChartCoords(
+                    loc.distanceMeters,
+                    labelOffset
+                  );
                   const active = id === selectedId;
                   const pinned = id === hud.waypointLocationId;
                   const isHope = loc.kind === 'hopetown';
                   const isTown = loc.kind === 'town';
                   const isWarehouse = loc.kind === 'warehouse';
+                  const isTrainyard = loc.kind === 'trainyard';
                   const stocked = isWarehouse
                     ? isWarehouseStocked(id, hud.warehouses, hud.wave)
                     : false;
@@ -310,16 +372,14 @@ export function WorldMapModal({
                     (c) => c.destinationId === id
                   );
 
-                  const cosA = Math.cos(pt.angleRad);
-                  const sinA = Math.sin(pt.angleRad);
                   const anchor =
-                    Math.abs(cosA) < 0.24
+                    Math.abs(pt.nx) < 0.28
                       ? 'middle'
-                      : cosA > 0
+                      : pt.nx > 0
                         ? 'start'
                         : 'end';
                   const labelNudgeY =
-                    Math.abs(cosA) < 0.24 ? (sinA > 0 ? 2.4 : -0.6) : 0.9;
+                    Math.abs(pt.nx) < 0.28 ? (pt.ny > 0 ? 2.6 : -0.6) : 1.0;
 
                   return (
                     <g
@@ -327,98 +387,111 @@ export function WorldMapModal({
                       onClick={() => setSelectedId(id)}
                       className="cursor-pointer"
                     >
-                      {/* Cargo drop-off highlight ring */}
                       {isCargoTarget && (
                         <circle
                           cx={pt.x}
                           cy={pt.y}
-                          r={5.4}
-                          fill="rgba(107, 230, 148, 0.16)"
+                          r={5.8}
+                          fill="rgba(107, 230, 148, 0.18)"
                           stroke="#6BE694"
-                          strokeWidth="0.65"
+                          strokeWidth="0.7"
                         />
                       )}
 
-                      {/* HopeTown daily supply ready ring */}
                       {isHope && hopeTownDailyReady && (
                         <circle
                           cx={pt.x}
                           cy={pt.y}
-                          r={6.2}
-                          fill="rgba(92, 214, 206, 0.14)"
+                          r={6.6}
+                          fill="rgba(92, 214, 206, 0.16)"
                           stroke="#5CD6CE"
-                          strokeWidth="0.65"
+                          strokeWidth="0.7"
                         />
                       )}
 
-                      {/* Waypoint indicator ring */}
-                      {pinned && (
+                      {isTrainyard && (
                         <circle
                           cx={pt.x}
                           cy={pt.y}
                           r={5.8}
-                          fill="rgba(232, 144, 32, 0.14)"
-                          stroke="#E89020"
+                          fill="rgba(154, 198, 255, 0.14)"
+                          stroke="#7EB5FF"
                           strokeWidth="0.65"
                         />
                       )}
 
-                      {/* Selected dashed ring */}
+                      {pinned && (
+                        <circle
+                          cx={pt.x}
+                          cy={pt.y}
+                          r={6.2}
+                          fill="rgba(232, 144, 32, 0.16)"
+                          stroke="#E89020"
+                          strokeWidth="0.7"
+                        />
+                      )}
+
                       {active && (
                         <circle
                           cx={pt.x}
                           cy={pt.y}
-                          r={4.7}
+                          r={5.0}
                           fill="none"
                           stroke="#F6F2EA"
-                          strokeWidth="0.55"
-                          strokeDasharray="1.3 0.9"
+                          strokeWidth="0.6"
+                          strokeDasharray="1.4 0.9"
                         />
                       )}
 
-                      {/* Node Glyph by Location Kind */}
                       {isHope ? (
                         <polygon
-                          points={`${pt.x},${pt.y - 3.9} ${pt.x + 3.5},${pt.y - 1.4} ${pt.x + 2.4},${pt.y + 3.4} ${pt.x - 2.4},${pt.y + 3.4} ${pt.x - 3.5},${pt.y - 1.4}`}
+                          points={`${pt.x},${pt.y - 4.2} ${pt.x + 3.8},${pt.y - 1.4} ${pt.x + 2.6},${pt.y + 3.6} ${pt.x - 2.6},${pt.y + 3.6} ${pt.x - 3.8},${pt.y - 1.4}`}
                           fill="#5CD6CE"
                           stroke="#141312"
-                          strokeWidth="0.7"
+                          strokeWidth="0.75"
+                        />
+                      ) : isTrainyard ? (
+                        <polygon
+                          points={`${pt.x - 3.6},${pt.y - 2.6} ${pt.x + 3.6},${pt.y - 2.6} ${pt.x + 3.6},${pt.y + 2.6} ${pt.x - 3.6},${pt.y + 2.6}`}
+                          fill="#7EB5FF"
+                          stroke="#141312"
+                          strokeWidth="0.75"
                         />
                       ) : isTown ? (
                         <polygon
-                          points={`${pt.x},${pt.y - 3.3} ${pt.x + 3.3},${pt.y} ${pt.x},${pt.y + 3.3} ${pt.x - 3.3},${pt.y}`}
+                          points={`${pt.x},${pt.y - 3.5} ${pt.x + 3.5},${pt.y} ${pt.x},${pt.y + 3.5} ${pt.x - 3.5},${pt.y}`}
                           fill={isCargoTarget ? '#6BE694' : '#E89020'}
                           stroke="#141312"
-                          strokeWidth="0.65"
+                          strokeWidth="0.7"
                         />
                       ) : isWarehouse ? (
                         <rect
-                          x={pt.x - 2.5}
-                          y={pt.y - 2.5}
-                          width={5}
-                          height={5}
+                          x={pt.x - 2.7}
+                          y={pt.y - 2.7}
+                          width={5.4}
+                          height={5.4}
                           rx={0.6}
                           fill={stocked ? '#D9A036' : '#4E4943'}
                           stroke="#141312"
-                          strokeWidth="0.65"
+                          strokeWidth="0.7"
                         />
                       ) : (
                         <circle
                           cx={pt.x}
                           cy={pt.y}
-                          r={2.7}
+                          r={2.9}
                           fill="#3C9A6E"
                           stroke="#141312"
-                          strokeWidth="0.65"
+                          strokeWidth="0.7"
                         />
                       )}
 
                       {isWarehouse && (
                         <text
                           x={pt.x}
-                          y={pt.y + 0.95}
+                          y={pt.y + 1.0}
                           textAnchor="middle"
-                          fontSize="2.6"
+                          fontSize="2.8"
                           fontWeight="700"
                           fill="#141312"
                           fontFamily="monospace"
@@ -427,23 +500,28 @@ export function WorldMapModal({
                         </text>
                       )}
 
-                      {/* Outer Radial Stop Label */}
                       <text
                         x={labelPt.x}
                         y={labelPt.y + labelNudgeY}
                         textAnchor={anchor}
-                        fontSize={isHope ? '3.1' : '2.65'}
-                        fontWeight={active || isHope || isCargoTarget ? '700' : '600'}
+                        fontSize={isHope || isTrainyard ? '3.3' : '2.85'}
+                        fontWeight={
+                          active || isHope || isTrainyard || isCargoTarget
+                            ? '700'
+                            : '600'
+                        }
                         fill={
                           active
                             ? '#F6F2EA'
                             : isHope
                               ? '#82ECE4'
-                              : isCargoTarget
-                                ? '#8BF2AD'
-                                : isTown
-                                  ? '#F2CFA0'
-                                  : '#C2B9AC'
+                              : isTrainyard
+                                ? '#A8CFFF'
+                                : isCargoTarget
+                                  ? '#8BF2AD'
+                                  : isTown
+                                    ? '#F2CFA0'
+                                    : '#C2B9AC'
                         }
                       >
                         {SHORT_MAP_LABELS[id]}
@@ -452,49 +530,49 @@ export function WorldMapModal({
                   );
                 })}
 
-                {/* LIVE E2 LOCOMOTIVE POSITION MARKER */}
+                {/* LIVE LOCOMOTIVE POSITION MARKER */}
                 <g pointerEvents="none">
                   <circle
                     cx={trainPt.x}
                     cy={trainPt.y}
-                    r={4.2}
+                    r={4.5}
                     fill="rgba(232, 144, 32, 0.28)"
                     stroke="#E89020"
-                    strokeWidth="0.7"
+                    strokeWidth="0.75"
                   />
                   <circle
                     cx={trainPt.x}
                     cy={trainPt.y}
-                    r={2.1}
+                    r={2.3}
                     fill="#F5BE49"
                     stroke="#141312"
                     strokeWidth="0.6"
                   />
                   <rect
-                    x={trainPt.x - 4.4}
-                    y={trainPt.y - 7.8}
-                    width={8.8}
-                    height={3.4}
+                    x={trainPt.x - 6.8}
+                    y={trainPt.y - 8.4}
+                    width={13.6}
+                    height={3.8}
                     rx={0.7}
                     fill="#E89020"
                   />
                   <text
                     x={trainPt.x}
-                    y={trainPt.y - 5.3}
+                    y={trainPt.y - 5.6}
                     textAnchor="middle"
-                    fontSize="2.25"
+                    fontSize="2.4"
                     fontWeight="800"
                     fill="#141312"
                     fontFamily="monospace"
                   >
-                    E2
+                    {activeLoco.shortName}
                   </text>
                 </g>
               </svg>
             </div>
           </div>
 
-          {/* Right: Location Dossier, Shortest-Path Ring Routing & Active Cargo */}
+          {/* Right: Location Dossier, Shortest-Path Routing & Active Cargo */}
           <div className="flex flex-col justify-between p-6 lg:col-span-5">
             <div>
               <div className="flex flex-wrap items-center gap-2 text-xs text-[#AFA598]">
@@ -515,6 +593,35 @@ export function WorldMapModal({
 
               {/* Context-Specific Site Dossier */}
               <div className="mt-5 border-t border-[#F2EDE4]/10 pt-4">
+                {selected.kind === 'trainyard' && (
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-[#9AC6FF]">
+                      <TrainIcon className="h-4 w-4" />
+                      <span>{selected.npcName} · Heavy Locomotive Depot</span>
+                    </div>
+                    <p className="text-xs leading-relaxed text-[#CFC6B8]">
+                      Buy late-game heavy locomotives using freight profits:
+                    </p>
+                    <ul className="space-y-1.5 text-xs text-[#D6CEC2]">
+                      <li>
+                        <strong className="text-[#E5DFD5]">E1 (Gray)</strong> ·{' '}
+                        <span className="font-mono text-[#F5BE49]">2,000 Coins</span> — +1
+                        extra upgrade level on every train upgrade (Lv 5 max)
+                      </li>
+                      <li>
+                        <strong className="text-[#9AC6FF]">Caledonian 812 Class</strong> ·{' '}
+                        <span className="font-mono text-[#F5BE49]">5,000 Coins</span> — E1
+                        buffs + 230 km/h top speed &amp; coal tender
+                      </li>
+                      <li>
+                        <strong className="text-[#82E0A6]">GWR Pannier Tank</strong> ·{' '}
+                        <span className="font-mono text-[#F5BE49]">5,000 Coins</span> — E1
+                        buffs + extra twin nose cannons &amp; 4 cargo car limit
+                      </li>
+                    </ul>
+                  </div>
+                )}
+
                 {selected.kind === 'hopetown' && (
                   <div className="space-y-3">
                     <div className="flex items-center gap-2 text-sm font-semibold text-[#82ECE4]">
@@ -572,8 +679,8 @@ export function WorldMapModal({
                     )}
                     {cargoForSelected.length > 0 ? (
                       <div className="rounded-md border border-[#6BE694]/35 bg-[#1B261E] p-3 text-xs text-[#C7F5D6]">
-                        You are carrying{' '}
-                        <strong>{cargoForSelected.length}</strong> shipment
+                        You are hauling{' '}
+                        <strong>{cargoForSelected.length}</strong> coupled car
                         {cargoForSelected.length > 1 ? 's' : ''} bound here (
                         <span className="font-mono font-bold text-[#F5BE49]">
                           +
@@ -587,12 +694,12 @@ export function WorldMapModal({
                       </div>
                     ) : (
                       <p className="text-xs leading-relaxed text-[#BFB6A8]">
-                        Pull alongside during intermission to pick up freight
-                        contracts paying{' '}
+                        Pull alongside during intermission to couple freight cars
+                        paying{' '}
                         <strong className="text-[#F5BE49]">
                           800–1,000 Coins
                         </strong>{' '}
-                        when hauled to another trading town on the circle.
+                        per contract when hauled to another town along the loop.
                       </p>
                     )}
                   </div>
@@ -631,7 +738,7 @@ export function WorldMapModal({
                         <LockIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#E89020]" />
                         <span>
                           Recruit the <strong>Pillager</strong> at Rustbelt
-                          Switchyard (1,560 m) to breach warehouse shutters.
+                          Switchyard (1,540 m) to breach warehouse shutters.
                         </span>
                       </div>
                     )}
@@ -649,7 +756,7 @@ export function WorldMapModal({
                     </div>
                     <p className="text-xs leading-relaxed text-[#CFC6B8]">
                       {selected.npcId === 'survivor'
-                        ? 'Eli is riding in your cab plotting live circular ring positions and waypoints.'
+                        ? 'Eli is riding in your cab plotting live route positions, bridges, and waypoints.'
                         : selected.npcId === 'pillager'
                           ? hud.crew.pillagerAboard
                             ? 'Krag is aboard your footplate and ready to breach any stocked warehouse.'
@@ -672,9 +779,9 @@ export function WorldMapModal({
               {hud.activeCargo.length > 0 && (
                 <div className="mt-4 border-t border-[#F2EDE4]/10 pt-4">
                   <div className="flex items-center justify-between text-xs font-semibold text-[#D6CEC2]">
-                    <span>Active Freight Manifest</span>
+                    <span>Coupled Cargo Cars</span>
                     <span className="font-mono text-[#6BE694]">
-                      {hud.activeCargo.length} / 2 Loaded
+                      {hud.activeCargo.length} / {hud.maxCargoCapacity} Coupled
                     </span>
                   </div>
                   <div className="mt-2 space-y-1.5">
@@ -713,7 +820,7 @@ export function WorldMapModal({
                 <>
                   <div className="flex items-center gap-2 text-xs font-medium text-[#6BE694]">
                     <CheckIcon className="h-3.5 w-3.5" />
-                    <span>Your E2 locomotive is pulled alongside here</span>
+                    <span>Your {activeLoco.shortName} is pulled alongside here</span>
                   </div>
                   {isIntermission && hud.interactPromptLabel && (
                     <button
@@ -746,8 +853,8 @@ export function WorldMapModal({
                   <p className="text-center text-xs text-[#9E9588]">
                     Shortest route: drive{' '}
                     {deltaMeters >= 0
-                      ? 'Clockwise (Hold D)'
-                      : 'Counter-Clockwise (Hold A)'}
+                      ? 'Forward (Hold D)'
+                      : 'Reverse (Hold A)'}
                     .
                   </p>
                 </>
@@ -759,10 +866,11 @@ export function WorldMapModal({
         {/* Bottom Crew & Daily Status Footer */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[#F2EDE4]/10 bg-[#161514] px-6 py-3 text-xs">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[#BDB4A6]">
-            <span className="font-semibold text-[#E5DFD5]">E2 Crew</span>
+            <span className="font-semibold text-[#E5DFD5]">
+              {activeLoco.shortName} Crew
+            </span>
             <span>
-              Eli:{' '}
-              <strong className="text-[#6BE694]">Aboard</strong>
+              Eli: <strong className="text-[#6BE694]">Aboard</strong>
             </span>
             <span aria-hidden="true" className="text-[#565048]">·</span>
             <span>
@@ -772,7 +880,7 @@ export function WorldMapModal({
                   hud.crew.pillagerAboard ? 'text-[#F5BE49]' : 'text-[#8E867B]'
                 }
               >
-                {hud.crew.pillagerAboard ? 'Aboard' : '1,560m'}
+                {hud.crew.pillagerAboard ? 'Aboard' : '1,540m'}
               </strong>
             </span>
             <span aria-hidden="true" className="text-[#565048]">·</span>
@@ -783,7 +891,7 @@ export function WorldMapModal({
                   hud.crew.ordnanceAboard ? 'text-[#FF9E40]' : 'text-[#8E867B]'
                 }
               >
-                {hud.crew.ordnanceAboard ? 'Aboard' : '5,100m'}
+                {hud.crew.ordnanceAboard ? 'Aboard' : '5,290m'}
               </strong>
             </span>
             <span aria-hidden="true" className="text-[#565048]">·</span>
@@ -794,7 +902,7 @@ export function WorldMapModal({
                   hud.crew.medicAboard ? 'text-[#6BE694]' : 'text-[#8E867B]'
                 }
               >
-                {hud.crew.medicAboard ? 'Aboard' : '6,800m'}
+                {hud.crew.medicAboard ? 'Aboard' : '6,820m'}
               </strong>
             </span>
           </div>

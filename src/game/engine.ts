@@ -1,17 +1,22 @@
 import { soundEngine } from './audio';
 import {
   calculateCargoPayout,
+  CAMERA_ZOOM,
   DAY_DURATION_SECONDS,
+  getLocomotiveMaxForwardPxPerSec,
+  getLocomotiveMaxSpeedKmh,
   getMaxHullHp,
+  getMaxTrainUpgradeLevel,
   getWaveZombieCount,
   getWeaponStats,
   HOPETOWN_DEFENSE_COSTS,
   isWarehouseStocked,
   LOCATION_ORDER,
   LOCATIONS,
+  LOCOMOTIVES,
   LOOP_CIRCUMFERENCE_METERS,
-  MAX_ACTIVE_CARGO,
   PIXELS_PER_METER,
+  RIVER_CROSSINGS,
   signedRingDeltaPx,
   STATION_INTERACT_RADIUS,
   TRADING_TOWN_IDS,
@@ -25,6 +30,7 @@ import {
   type RenderCoin,
   type RenderDecal,
   type RenderFloatingText,
+  type RenderLightningArc,
   type RenderObstacle,
   type RenderParticle,
   type RenderProjectile,
@@ -32,14 +38,17 @@ import {
   type RenderZombie,
   renderGameScene,
 } from './renderer';
+import { writeSaveSlot } from './saves';
 import type {
   CargoContract,
   CrewState,
   GameState,
   HudSnapshot,
   LocationId,
+  LocomotiveId,
   MapLocationDefinition,
   PlayerWeaponState,
+  SaveGameData,
   TrainUpgradeId,
   TrainUpgradesState,
   WarehouseStatus,
@@ -72,6 +81,11 @@ interface ObstacleEntity extends RenderObstacle {
   coinBonus: number;
 }
 
+interface LightningEntity extends RenderLightningArc {
+  life: number;
+  maxLife: number;
+}
+
 const HIGH_SCORE_KEY = 'iron_line_e2_highscore_v1';
 
 export class IronLineEngine {
@@ -82,6 +96,9 @@ export class IronLineEngine {
   private throttle = 0; // -1 to 1
   private wheelPhase = 0;
   private chugAccum = 0;
+
+  private locomotiveId: LocomotiveId = 'e2';
+  private ownedLocomotives: LocomotiveId[] = ['e2'];
 
   private hp = 140;
   private maxHp = 140;
@@ -104,8 +121,8 @@ export class IronLineEngine {
   private waveCooldownTimer = 0;
   private spawnTimer = 1.6;
   private bossSpawnedForWave = 0;
-  private nextObstacleX = 760;
-  private nextCrateX = 480;
+  private nextObstacleX = 860;
+  private nextCrateX = 520;
 
   private crew: CrewState = {
     survivorAboard: false,
@@ -160,15 +177,27 @@ export class IronLineEngine {
 
   private portTurretAngle = -Math.PI / 2;
   private starboardTurretAngle = Math.PI / 2;
+  private nosePortAngle = -0.35;
+  private noseStarboardAngle = 0.35;
   private flakAngle = 0;
+  private siegeAngle = 0;
   private portCooldown = 0;
   private starboardCooldown = 0;
+  private nosePortCooldown = 0;
+  private noseStarboardCooldown = 0;
   private flakCooldown = 0;
+  private siegeCooldown = 0;
+  private flameCooldown = 0;
+  private flameActiveTimer = 0;
+  private teslaCooldown = 0;
   private portFlash = 0;
   private starboardFlash = 0;
+  private nosePortFlash = 0;
+  private noseStarboardFlash = 0;
   private flakFlash = 0;
+  private siegeFlash = 0;
 
-  private cameraX = 140;
+  private cameraX = 100;
   private shakeMag = 0;
   private time = 0;
   private smokeTimer = 0;
@@ -184,6 +213,7 @@ export class IronLineEngine {
   private particles: RenderParticle[] = [];
   private decals: RenderDecal[] = [];
   private floatingTexts: RenderFloatingText[] = [];
+  private lightningArcs: LightningEntity[] = [];
 
   private keys = new Set<string>();
   private mouseDown = false;
@@ -228,10 +258,13 @@ export class IronLineEngine {
 
   public resetWorld() {
     this.trainX = 0;
-    this.trainVx = 65; // Start chugging gently forward
-    this.throttle = 0.25;
+    this.trainVx = 65;
+    this.throttle = 0.22;
     this.wheelPhase = 0;
     this.chugAccum = 0;
+
+    this.locomotiveId = 'e2';
+    this.ownedLocomotives = ['e2'];
 
     this.upgrades = {
       ramPlow: 0,
@@ -239,9 +272,13 @@ export class IronLineEngine {
       tankTurrets: 0,
       cabFlak: 0,
       steamBoiler: 0,
+      flameSponsons: 0,
+      teslaCoil: 0,
+      reactiveSpikes: 0,
+      siegeMortar: 0,
     };
 
-    this.maxHp = getMaxHullHp(0);
+    this.maxHp = getMaxHullHp(0, this.locomotiveId);
     this.hp = this.maxHp;
     this.hitFlash = 0;
     this.coins = 0;
@@ -261,8 +298,8 @@ export class IronLineEngine {
     this.waveCooldownTimer = 0;
     this.spawnTimer = 1.6;
     this.bossSpawnedForWave = 0;
-    this.nextObstacleX = 820;
-    this.nextCrateX = 500;
+    this.nextObstacleX = 880;
+    this.nextCrateX = 520;
 
     this.crew = {
       survivorAboard: false,
@@ -311,15 +348,27 @@ export class IronLineEngine {
 
     this.portTurretAngle = -Math.PI / 2;
     this.starboardTurretAngle = Math.PI / 2;
+    this.nosePortAngle = -0.35;
+    this.noseStarboardAngle = 0.35;
     this.flakAngle = 0;
+    this.siegeAngle = 0;
     this.portCooldown = 0;
     this.starboardCooldown = 0;
+    this.nosePortCooldown = 0;
+    this.noseStarboardCooldown = 0;
     this.flakCooldown = 0;
+    this.siegeCooldown = 0;
+    this.flameCooldown = 0;
+    this.flameActiveTimer = 0;
+    this.teslaCooldown = 0;
     this.portFlash = 0;
     this.starboardFlash = 0;
+    this.nosePortFlash = 0;
+    this.noseStarboardFlash = 0;
     this.flakFlash = 0;
+    this.siegeFlash = 0;
 
-    this.cameraX = 160;
+    this.cameraX = 110;
     this.shakeMag = 0;
     this.smokeTimer = 0;
     this.zombies = [];
@@ -329,14 +378,211 @@ export class IronLineEngine {
     this.particles = [];
     this.decals = [];
     this.floatingTexts = [];
+    this.lightningArcs = [];
     this.keys.clear();
     this.mouseDown = false;
 
     this.showBanner(
-      `Day 1 · North Ring Railhead · Wave 1 (${this.waveTotalZombies} Zombies) · Drive Clockwise (D) to explore`,
+      `Day 1 · North Railhead · Wave 1 (${this.waveTotalZombies} Zombies) · Drive Forward (D) along the continuous loop`,
       4.0
     );
     this.emitHud();
+  }
+
+  public exportSaveData(slotLabel = 'Manual Save'): SaveGameData {
+    const clonedWeapons = {} as Record<WeaponId, PlayerWeaponState>;
+    for (const id of WEAPON_ORDER) {
+      clonedWeapons[id] = { ...this.weapons[id] };
+    }
+    const clonedWarehouses = {} as Record<LocationId, WarehouseStatus>;
+    for (const id of LOCATION_ORDER) {
+      clonedWarehouses[id] = {
+        ...(this.warehouses[id] ?? { raidedAtWave: null, raidsCompleted: 0 }),
+      };
+    }
+    const clonedContracts: Partial<Record<LocationId, CargoContract[]>> = {};
+    for (const id of TRADING_TOWN_IDS) {
+      clonedContracts[id] = (this.townContracts[id] ?? []).map((c) => ({ ...c }));
+    }
+
+    return {
+      version: 2,
+      savedAt: new Date().toISOString(),
+      slotLabel,
+      trainX: this.trainX,
+      hp: Math.ceil(this.hp),
+      maxHp: this.maxHp,
+      coins: this.coins,
+      score: this.score,
+      kills: this.kills,
+      totalDistancePx: this.totalDistancePx,
+      day: this.day,
+      dayElapsed: this.dayElapsed,
+      wave: this.wave,
+      wavePhase: this.wavePhase,
+      waveTotalZombies: this.waveTotalZombies,
+      waveZombiesSpawned: this.waveZombiesSpawned,
+      waveKills: this.waveKills,
+      waveCooldownTimer: this.waveCooldownTimer,
+      locomotiveId: this.locomotiveId,
+      ownedLocomotives: [...this.ownedLocomotives],
+      upgrades: { ...this.upgrades },
+      weapons: clonedWeapons,
+      activeWeapon: this.activeWeapon,
+      crew: { ...this.crew },
+      warehouses: clonedWarehouses,
+      discoveredLocations: [...this.discoveredLocations],
+      waypointLocationId: this.waypointLocationId,
+      mechanicTuneUsedWave: this.mechanicTuneUsedWave,
+      ordnanceResupplyUsedWave: this.ordnanceResupplyUsedWave,
+      medicPatchUsedDay: this.medicPatchUsedDay,
+      hopeTownLastClaimedDay: this.hopeTownLastClaimedDay,
+      hopeTownDefenseLevel: this.hopeTownDefenseLevel,
+      activeCargo: this.activeCargo.map((c) => ({ ...c })),
+      townContracts: clonedContracts,
+      nextContractSeq: this.nextContractSeq,
+      deliveriesCompleted: this.deliveriesCompleted,
+      steamCharge: this.steamCharge,
+    };
+  }
+
+  public loadFromSave(data: SaveGameData): boolean {
+    if (!data || typeof data.wave !== 'number') return false;
+    soundEngine.unlock();
+    this.resetWorld();
+
+    this.locomotiveId = LOCOMOTIVES[data.locomotiveId] ? data.locomotiveId : 'e2';
+    this.ownedLocomotives = Array.isArray(data.ownedLocomotives) && data.ownedLocomotives.length > 0
+      ? data.ownedLocomotives.filter((id): id is LocomotiveId => Boolean(LOCOMOTIVES[id]))
+      : ['e2'];
+    if (!this.ownedLocomotives.includes(this.locomotiveId)) {
+      this.ownedLocomotives.push(this.locomotiveId);
+    }
+
+    this.upgrades = {
+      ramPlow: data.upgrades?.ramPlow ?? 0,
+      boilerArmor: data.upgrades?.boilerArmor ?? 0,
+      tankTurrets: data.upgrades?.tankTurrets ?? 0,
+      cabFlak: data.upgrades?.cabFlak ?? 0,
+      steamBoiler: data.upgrades?.steamBoiler ?? 0,
+      flameSponsons: data.upgrades?.flameSponsons ?? 0,
+      teslaCoil: data.upgrades?.teslaCoil ?? 0,
+      reactiveSpikes: data.upgrades?.reactiveSpikes ?? 0,
+      siegeMortar: data.upgrades?.siegeMortar ?? 0,
+    };
+
+    this.trainX = Number.isFinite(data.trainX) ? data.trainX : 0;
+    this.trainVx = 0;
+    this.cameraX = this.trainX + 100;
+    this.nextObstacleX = this.trainX + 920;
+    this.nextCrateX = this.trainX + 640;
+
+    this.maxHp = getMaxHullHp(this.upgrades.boilerArmor, this.locomotiveId);
+    this.hp = Math.max(1, Math.min(this.maxHp, data.hp ?? this.maxHp));
+    this.coins = Math.max(0, data.coins ?? 0);
+    this.score = Math.max(0, data.score ?? 0);
+    this.kills = Math.max(0, data.kills ?? 0);
+    this.totalDistancePx = Math.max(0, data.totalDistancePx ?? 0);
+
+    this.day = Math.max(1, data.day ?? 1);
+    this.dayElapsed = Math.max(0, data.dayElapsed ?? 0);
+    this.wave = Math.max(1, data.wave ?? 1);
+    this.wavePhase = data.wavePhase === 'COOLDOWN' ? 'COOLDOWN' : 'COMBAT';
+    this.waveTotalZombies = data.waveTotalZombies ?? getWaveZombieCount(this.wave);
+    this.waveKills = Math.min(this.waveTotalZombies, data.waveKills ?? 0);
+    // Reset spawned count to waveKills when loading mid-combat so remaining zombies spawn cleanly
+    this.waveZombiesSpawned =
+      this.wavePhase === 'COOLDOWN' ? this.waveTotalZombies : this.waveKills;
+    this.waveCooldownTimer =
+      this.wavePhase === 'COOLDOWN'
+        ? Math.max(5, data.waveCooldownTimer ?? WAVE_COOLDOWN_SECONDS)
+        : 0;
+    this.bossSpawnedForWave = 0;
+
+    if (data.weapons) {
+      for (const id of WEAPON_ORDER) {
+        if (data.weapons[id]) {
+          this.weapons[id] = {
+            unlocked: Boolean(data.weapons[id].unlocked),
+            level: Math.max(1, Math.min(4, data.weapons[id].level || 1)),
+            ammo: Math.max(0, data.weapons[id].ammo ?? WEAPONS[id].magSize),
+          };
+        }
+      }
+    }
+    this.activeWeapon =
+      data.activeWeapon && this.weapons[data.activeWeapon]?.unlocked
+        ? data.activeWeapon
+        : 'pistol';
+
+    this.crew = {
+      survivorAboard: Boolean(data.crew?.survivorAboard),
+      pillagerAboard: Boolean(data.crew?.pillagerAboard),
+      ordnanceAboard: Boolean(data.crew?.ordnanceAboard),
+      medicAboard: Boolean(data.crew?.medicAboard),
+    };
+
+    for (const id of LOCATION_ORDER) {
+      if (data.warehouses?.[id]) {
+        this.warehouses[id] = { ...data.warehouses[id] };
+      }
+    }
+    this.discoveredLocations = Array.isArray(data.discoveredLocations)
+      ? data.discoveredLocations.filter((id): id is LocationId => Boolean(LOCATIONS[id]))
+      : [];
+    this.waypointLocationId =
+      data.waypointLocationId && LOCATIONS[data.waypointLocationId]
+        ? data.waypointLocationId
+        : null;
+
+    this.mechanicTuneUsedWave = data.mechanicTuneUsedWave ?? 0;
+    this.ordnanceResupplyUsedWave = data.ordnanceResupplyUsedWave ?? 0;
+    this.medicPatchUsedDay = data.medicPatchUsedDay ?? 0;
+    this.hopeTownLastClaimedDay = data.hopeTownLastClaimedDay ?? 0;
+    this.hopeTownDefenseLevel = Math.max(0, Math.min(3, data.hopeTownDefenseLevel ?? 0));
+
+    this.activeCargo = Array.isArray(data.activeCargo)
+      ? data.activeCargo
+          .filter((c) => LOCATIONS[c.destinationId] && LOCATIONS[c.originId])
+          .map((c) => ({ ...c }))
+      : [];
+
+    this.refreshAllTownContracts();
+    if (data.townContracts) {
+      for (const id of TRADING_TOWN_IDS) {
+        const list = data.townContracts[id];
+        if (Array.isArray(list) && list.length > 0) {
+          this.townContracts[id] = list.map((c) => ({ ...c }));
+        }
+      }
+    }
+    this.nextContractSeq = Math.max(10, data.nextContractSeq ?? 10);
+    this.deliveriesCompleted = Math.max(0, data.deliveriesCompleted ?? 0);
+    this.steamCharge = Math.max(0, Math.min(100, data.steamCharge ?? 100));
+
+    this.setGameState('PLAYING');
+    this.showBanner(
+      `Loaded Save · ${LOCOMOTIVES[this.locomotiveId].name} · Day ${this.day} · Wave ${this.wave}`,
+      3.4
+    );
+    soundEngine.playSteamWhistleBlast();
+    this.emitHud();
+    return true;
+  }
+
+  public autosave(label = 'Autosave') {
+    if (this.gameState === 'TITLE_MENU' || this.gameState === 'GAME_OVER') return;
+    writeSaveSlot('autosave', label, this.exportSaveData(label));
+  }
+
+  public saveToSlot(slotId: string, label: string) {
+    writeSaveSlot(slotId, label, this.exportSaveData(label));
+    this.showBanner(`Game Saved to ${label}`, 2.4);
+    this.emitHud();
+  }
+
+  private getCargoCapacity(): number {
+    return LOCOMOTIVES[this.locomotiveId].cargoCapacity;
   }
 
   private refreshTownContracts(townId: LocationId) {
@@ -344,7 +590,6 @@ export class IronLineEngine {
     if (!origin || origin.kind !== 'town') return;
     const goods = origin.townSpecialtyGoods ?? ['Freight Crates', 'Trade Goods'];
     const others = TRADING_TOWN_IDS.filter((id) => id !== townId);
-    // Pick 3 varied destinations around the circular ring (near, mid, far)
     const shuffled = [...others].sort(() => Math.random() - 0.5);
     const chosen = shuffled.slice(0, 3);
     this.townContracts[townId] = chosen.map((destId, idx) => ({
@@ -405,15 +650,16 @@ export class IronLineEngine {
     const nearby = this.getNearbyLocation();
     if (nearby) return nearby.name;
     const m = wrapMeters(this.trainX / PIXELS_PER_METER);
-    if (m < 220 || m >= 7000) return 'North Ring Railhead';
-    if (m < 1000) return 'Northern Mill Arc';
-    if (m < 1800) return 'East Rustbelt Curve';
-    if (m < 2700) return 'Redwater Valley';
-    if (m < 3550) return 'Coalridge Descent';
-    if (m < 4050) return 'HopeTown Approaches';
-    if (m < 4900) return 'Southern Bramble Arc';
-    if (m < 5750) return 'Western Saltflats';
-    return 'Northwest Ridge Line';
+    if (m < 220 || m >= 7000) return 'North Railhead';
+    if (m < 1000) return 'Millbrook Canal Valley';
+    if (m < 1900) return 'Redwater Gorge Line';
+    if (m < 2750) return 'Coal Creek Highlands';
+    if (m < 3550) return 'Foundry Industrial Belt';
+    if (m < 4100) return 'Hope Valley Basin';
+    if (m < 4800) return 'Cinder Ridge Curve';
+    if (m < 5450) return 'Ironworks Yard Approach';
+    if (m < 6200) return 'Blackwater Rapids Line';
+    return 'Pinecrest Highland Ridge';
   }
 
   private startWave(nextWave: number) {
@@ -455,7 +701,7 @@ export class IronLineEngine {
     }
     if (!this.crew.survivorAboard) {
       this.showBanner(
-        'Map Locked — Drive Clockwise to Ashford Signal Box (360m) & rescue Eli during intermission',
+        'Map Locked — Drive Forward (D) to Ashford Signal Box (360m) & rescue Eli during intermission',
         3.6
       );
       soundEngine.playReload();
@@ -487,7 +733,7 @@ export class IronLineEngine {
     const nearby = this.getNearbyLocation();
     if (!nearby) {
       this.showBanner(
-        'Drive your E2 alongside a town, HopeTown, outpost, or warehouse platform to interact',
+        'Drive alongside a town, HopeTown, Trainyard, outpost, or warehouse platform to interact',
         2.8
       );
       this.emitHud();
@@ -505,6 +751,68 @@ export class IronLineEngine {
     }
   }
 
+  public buyOrSelectLocomotive(targetId: LocomotiveId): boolean {
+    const nearby = this.getNearbyLocation();
+    if (
+      this.wavePhase !== 'COOLDOWN' ||
+      !nearby ||
+      nearby.kind !== 'trainyard'
+    ) {
+      return false;
+    }
+    const def = LOCOMOTIVES[targetId];
+    if (!def) return false;
+
+    const alreadyOwned = this.ownedLocomotives.includes(targetId);
+    if (!alreadyOwned) {
+      if (this.coins < def.cost) return false;
+      this.coins -= def.cost;
+      this.ownedLocomotives.push(targetId);
+    }
+
+    if (this.locomotiveId === targetId && alreadyOwned) return false;
+
+    const hpRatio = this.maxHp > 0 ? this.hp / this.maxHp : 1;
+    this.locomotiveId = targetId;
+
+    // Clamp any Lv5 upgrades if switching back to default E2 (preserves balance cleanly)
+    const maxCap = 4 + def.extraUpgradeLevels;
+    for (const k of Object.keys(this.upgrades) as TrainUpgradeId[]) {
+      if (this.upgrades[k] > maxCap) {
+        this.upgrades[k] = maxCap;
+      }
+    }
+
+    // Trim active cargo only if exceeding new locomotive's cargo capacity
+    if (this.activeCargo.length > def.cargoCapacity) {
+      this.activeCargo = this.activeCargo.slice(0, def.cargoCapacity);
+    }
+
+    this.maxHp = getMaxHullHp(this.upgrades.boilerArmor, this.locomotiveId);
+    this.hp = alreadyOwned
+      ? Math.min(this.maxHp, Math.max(Math.round(this.maxHp * hpRatio), 40))
+      : this.maxHp;
+
+    soundEngine.playUpgrade();
+    soundEngine.playSteamWhistleBlast();
+    this.spawnFloatingText(
+      this.trainX,
+      -62,
+      alreadyOwned ? `SWITCHED TO ${def.shortName.toUpperCase()}` : `ACQUIRED ${def.name.toUpperCase()}!`,
+      '#9BE5FF',
+      1.3
+    );
+    this.showBanner(
+      alreadyOwned
+        ? `Coupled onto ${def.name} (${def.liveryLabel}) at Grand Iron Trainyard`
+        : `Purchased ${def.name}! ${def.buffs[0]}`,
+      4.2
+    );
+    this.autosave(`Autosave · ${def.shortName}`);
+    this.emitHud();
+    return true;
+  }
+
   public recruitSurvivor(): boolean {
     const nearby = this.getNearbyLocation();
     if (
@@ -518,11 +826,12 @@ export class IronLineEngine {
     this.crew.survivorAboard = true;
     this.waypointLocationId = 'millbrook_town';
     soundEngine.playUpgrade();
-    this.spawnFloatingText(this.trainX, -48, 'RING MAP UNLOCKED!', '#6BE694', 1.2);
+    this.spawnFloatingText(this.trainX, -48, 'ROUTE MAP UNLOCKED!', '#6BE694', 1.2);
     this.showBanner(
-      'Eli Vance boarded the E2! Press M for the Circular Ring Map · Waypoint set to Millbrook Crossing (780m)',
+      'Eli Vance boarded your cab! Press M for the Railway Loop Map · Waypoint set to Millbrook Crossing',
       4.4
     );
+    this.autosave('Autosave · Eli Recruited');
     this.emitHud();
     return true;
   }
@@ -542,17 +851,12 @@ export class IronLineEngine {
       this.waypointLocationId = 'ironworks_warehouse';
     }
     soundEngine.playUpgrade();
-    this.spawnFloatingText(
-      this.trainX,
-      -48,
-      'WAREHOUSE RAIDS UNLOCKED!',
-      '#F5BE49',
-      1.2
-    );
+    this.spawnFloatingText(this.trainX, -48, 'WAREHOUSE RAIDS UNLOCKED!', '#F5BE49', 1.2);
     this.showBanner(
-      'Krag Rusk joined your crew! Drive to any Warehouse around the ring to raid for coins',
+      'Krag Rusk joined your crew! Drive to any Warehouse along the loop to raid for coins',
       4.2
     );
+    this.autosave('Autosave · Krag Recruited');
     this.emitHud();
     return true;
   }
@@ -569,17 +873,12 @@ export class IronLineEngine {
     }
     this.crew.ordnanceAboard = true;
     soundEngine.playUpgrade();
-    this.spawnFloatingText(
-      this.trainX,
-      -48,
-      '+15% DMG · +25% RELOAD!',
-      '#FF9E40',
-      1.2
-    );
+    this.spawnFloatingText(this.trainX, -48, '+15% DMG · +25% RELOAD!', '#FF9E40', 1.2);
     this.showBanner(
       'Sgt. Victor Korr boarded the cab! Permanent +15% weapon damage & 25% faster reloads',
       4.2
     );
+    this.autosave('Autosave · Sgt. Korr Recruited');
     this.emitHud();
     return true;
   }
@@ -625,17 +924,12 @@ export class IronLineEngine {
     }
     this.crew.medicAboard = true;
     soundEngine.playUpgrade();
-    this.spawnFloatingText(
-      this.trainX,
-      -48,
-      'AUTO HULL REPAIR ACTIVE!',
-      '#6BE694',
-      1.2
-    );
+    this.spawnFloatingText(this.trainX, -48, 'AUTO HULL REPAIR ACTIVE!', '#6BE694', 1.2);
     this.showBanner(
-      'Dr. Mara Lind joined your cab! E2 hull now slowly repairs itself (+4 HP every 4s)',
+      'Dr. Mara Lind joined your cab! Hull now slowly repairs itself (+4 HP every 4s)',
       4.2
     );
+    this.autosave('Autosave · Dr. Lind Recruited');
     this.emitHud();
     return true;
   }
@@ -670,10 +964,11 @@ export class IronLineEngine {
       return false;
     }
 
+    const cap = this.getCargoCapacity();
     if (choice === 'goods') {
-      if (this.activeCargo.length >= MAX_ACTIVE_CARGO) {
+      if (this.activeCargo.length >= cap) {
         this.showBanner(
-          'Cargo manifest full (2/2) — Deliver a shipment first or claim Daily Coins',
+          `Cargo train full (${cap}/${cap} cars) — Deliver a car first or claim Daily Coins`,
           3.0
         );
         this.emitHud();
@@ -682,7 +977,7 @@ export class IronLineEngine {
       const destId =
         TRADING_TOWN_IDS[Math.floor(Math.random() * TRADING_TOWN_IDS.length)];
       const dest = LOCATIONS[destId];
-      const payout = 880 + Math.floor(Math.random() * 13) * 10; // 880..1000 Coins
+      const payout = 880 + Math.floor(Math.random() * 13) * 10;
       const goodsPool = [
         'HopeTown Relief Crates',
         'Sanctuary Medical Supplies',
@@ -720,19 +1015,18 @@ export class IronLineEngine {
       this.spawnFloatingText(
         this.trainX,
         -52,
-        `RELIEF CARGO -> ${dest.name.toUpperCase()}`,
+        `COUPLED RELIEF CAR -> ${dest.name.toUpperCase()}`,
         '#6BE694',
         1.15
       );
       this.showBanner(
-        `HopeTown Day ${this.day} Relief Loaded (+${stipend} Coins) · Deliver to ${dest.name} for +${payout} Coins!`,
+        `Coupled HopeTown Relief Car (+${stipend} Coins) · Haul to ${dest.name} for +${payout} Coins!`,
         4.2
       );
       this.emitHud();
       return true;
     }
 
-    // Choice === 'coins'
     const coinDrop =
       300 +
       this.hopeTownDefenseLevel * 90 +
@@ -796,11 +1090,12 @@ export class IronLineEngine {
 
   public acceptCargoContract(contractId: string): boolean {
     const nearby = this.getNearbyLocation();
+    const cap = this.getCargoCapacity();
     if (
       this.wavePhase !== 'COOLDOWN' ||
       !nearby ||
       nearby.kind !== 'town' ||
-      this.activeCargo.length >= MAX_ACTIVE_CARGO
+      this.activeCargo.length >= cap
     ) {
       return false;
     }
@@ -817,12 +1112,12 @@ export class IronLineEngine {
     this.spawnFloatingText(
       this.trainX,
       -46,
-      `LOADED: ${contract.goodsName.toUpperCase()}`,
+      `COUPLED CAR: ${contract.goodsName.toUpperCase()}`,
       '#F5BE49',
       1.05
     );
     this.showBanner(
-      `Loaded ${contract.goodsName} — Deliver to ${dest.name} (${dest.distanceMeters}m) for +${contract.payout} Coins`,
+      `Coupled Freight Car (${contract.goodsName}) — Haul to ${dest.name} for +${contract.payout} Coins`,
       3.8
     );
     this.emitHud();
@@ -855,7 +1150,6 @@ export class IronLineEngine {
       coins: totalCoins,
     };
 
-    // Refresh town contract board so player can immediately pick up an onward haul
     this.refreshTownContracts(nearby.id);
 
     if (this.waypointLocationId === nearby.id) {
@@ -872,9 +1166,10 @@ export class IronLineEngine {
       1.35
     );
     this.showBanner(
-      `Freight Delivered at ${nearby.name} — Earned +${totalCoins.toLocaleString()} Coins!`,
+      `Uncoupled Freight at ${nearby.name} — Earned +${totalCoins.toLocaleString()} Coins!`,
       4.0
     );
+    this.autosave(`Autosave · Delivery #${this.deliveriesCompleted}`);
     this.emitHud();
     return true;
   }
@@ -944,14 +1239,9 @@ export class IronLineEngine {
     soundEngine.playExplosion();
     soundEngine.playCoinPickup();
     this.shakeMag = Math.max(this.shakeMag, 6);
-    this.spawnFloatingText(
-      this.trainX,
-      -96,
-      `+${haul} COINS RAIDED!`,
-      '#F5BE49',
-      1.3
-    );
+    this.spawnFloatingText(this.trainX, -96, `+${haul} COINS RAIDED!`, '#F5BE49', 1.3);
     this.showBanner(`Raided ${loc.name} — Stashed +${haul} Coins!`, 3.4);
+    this.autosave(`Autosave · Raided ${loc.name}`);
     this.emitHud();
     return true;
   }
@@ -972,13 +1262,7 @@ export class IronLineEngine {
     this.coins -= discounted;
     this.hp = this.maxHp;
     soundEngine.playUpgrade();
-    this.spawnFloatingText(
-      this.trainX,
-      -44,
-      'FIELD REPAIR COMPLETE',
-      '#6BE694',
-      1.15
-    );
+    this.spawnFloatingText(this.trainX, -44, 'FIELD REPAIR COMPLETE', '#6BE694', 1.15);
     this.emitHud();
     return true;
   }
@@ -997,14 +1281,8 @@ export class IronLineEngine {
     this.steamCharge = 100;
     this.hp = Math.min(this.maxHp, this.hp + 25);
     soundEngine.playSteamWhistleBlast();
-    this.spawnFloatingText(
-      this.trainX,
-      -44,
-      'STEAM 100% · +25 HULL',
-      '#9BE5FF',
-      1.15
-    );
-    this.showBanner('Hilda tuned the E2 boiler (+100% Steam, +25 Hull)', 2.8);
+    this.spawnFloatingText(this.trainX, -44, 'STEAM 100% · +25 HULL', '#9BE5FF', 1.15);
+    this.showBanner('Hilda tuned the boiler (+100% Steam, +25 Hull)', 2.8);
     this.emitHud();
     return true;
   }
@@ -1014,6 +1292,11 @@ export class IronLineEngine {
     this.resetWorld();
     this.setGameState('PLAYING');
     soundEngine.playSteamWhistleBlast();
+  }
+
+  public returnToTitleMenu() {
+    this.autosave(`Autosave · Wave ${this.wave}`);
+    this.setGameState('TITLE_MENU');
   }
 
   public setGameState(next: GameState) {
@@ -1146,7 +1429,7 @@ export class IronLineEngine {
       this.coins -= def.unlockCost;
       wState.unlocked = true;
       wState.level = 1;
-      wState.ammo = getWeaponStats(id, 1).magSize;
+      wState.ammo = getWeaponStats(id, 1, this.crew.ordnanceAboard).magSize;
       this.activeWeapon = id;
       this.reloading = false;
       soundEngine.playUpgrade();
@@ -1161,7 +1444,7 @@ export class IronLineEngine {
 
     this.coins -= cost;
     wState.level += 1;
-    wState.ammo = getWeaponStats(id, wState.level).magSize;
+    wState.ammo = getWeaponStats(id, wState.level, this.crew.ordnanceAboard).magSize;
     this.activeWeapon = id;
     this.reloading = false;
     soundEngine.playUpgrade();
@@ -1171,8 +1454,9 @@ export class IronLineEngine {
 
   public buyTrainUpgrade(id: TrainUpgradeId): boolean {
     const def = TRAIN_UPGRADES[id];
+    const maxLvl = getMaxTrainUpgradeLevel(id, this.locomotiveId);
     const current = this.upgrades[id];
-    if (current >= def.maxLevel) return false;
+    if (current >= maxLvl) return false;
     const cost = def.costs[current];
     if (this.coins < cost) return false;
 
@@ -1181,7 +1465,7 @@ export class IronLineEngine {
 
     if (id === 'boilerArmor') {
       const oldMax = this.maxHp;
-      this.maxHp = getMaxHullHp(this.upgrades.boilerArmor);
+      this.maxHp = getMaxHullHp(this.upgrades.boilerArmor, this.locomotiveId);
       this.hp = Math.min(this.maxHp, this.hp + (this.maxHp - oldMax));
     }
 
@@ -1215,14 +1499,13 @@ export class IronLineEngine {
     this.steamCharge = 0;
     this.steamBlastTimer = 0.55;
     const boilerLvl = this.upgrades.steamBoiler;
-    this.steamBlastRadius = 175 + boilerLvl * 38;
-    const blastDamage = 42 + boilerLvl * 26;
-    const blastPush = 520 + boilerLvl * 110;
+    this.steamBlastRadius = 185 + boilerLvl * 42;
+    const blastDamage = 44 + boilerLvl * 28;
+    const blastPush = 540 + boilerLvl * 115;
 
     soundEngine.playSteamWhistleBlast();
     this.shakeMag = Math.max(this.shakeMag, 9);
 
-    // Emit billowing white steam burst particles around E2 cylinder cocks
     for (let i = 0; i < 34; i++) {
       const a = (i / 34) * Math.PI * 2 + (Math.random() - 0.5) * 0.2;
       const spd = 140 + Math.random() * 260;
@@ -1243,7 +1526,6 @@ export class IronLineEngine {
       });
     }
 
-    // Damage and knock back every zombie inside the superheated steam radius
     for (let i = this.zombies.length - 1; i >= 0; i--) {
       const z = this.zombies[i];
       const dx = z.x - this.trainX;
@@ -1258,7 +1540,6 @@ export class IronLineEngine {
       }
     }
 
-    // Clear incoming enemy acid globs inside radius
     this.projectiles = this.projectiles.filter((p) => {
       if (!p.fromEnemy) return true;
       return Math.hypot(p.x - this.trainX, p.y) > this.steamBlastRadius;
@@ -1273,11 +1554,10 @@ export class IronLineEngine {
     if (this.gameState === 'PLAYING') {
       this.updateSimulation(dt);
     } else if (this.gameState === 'TITLE_MENU') {
-      // Gentle idle ambient steam on canvas behind title overlay
       this.time += dt;
-      this.trainX += 42 * dt;
-      this.wheelPhase += 42 * dt * 0.05;
-      this.cameraX = this.trainX + 120;
+      this.trainX += 46 * dt;
+      this.wheelPhase += 46 * dt * 0.05;
+      this.cameraX = this.trainX + 100;
       this.updateChimneySmoke(dt);
       this.updateParticles(dt);
     }
@@ -1288,8 +1568,8 @@ export class IronLineEngine {
       this.shakeMag > 0.2 ? (Math.random() - 0.5) * this.shakeMag * 2 : 0;
 
     const aimAngle = this.getAimAngle();
-
     const closestLoc = this.getClosestLocation();
+
     const landmarks =
       this.gameState === 'TITLE_MENU'
         ? []
@@ -1306,7 +1586,8 @@ export class IronLineEngine {
                 loc.npcId === 'ordnance' ||
                 loc.npcId === 'medic' ||
                 loc.npcId === 'warden' ||
-                loc.npcId === 'merchant');
+                loc.npcId === 'merchant' ||
+                loc.npcId === 'trainmaster');
             const warehouseStocked = isWarehouseStocked(
               id,
               this.warehouses,
@@ -1341,9 +1622,28 @@ export class IronLineEngine {
             };
           });
 
+    const rivers = RIVER_CROSSINGS.map((rv) => ({
+      id: rv.id,
+      name: rv.name,
+      x: this.trainX + signedRingDeltaPx(this.trainX, rv.worldX),
+      widthPx: rv.widthPx,
+      bridgeStyle: rv.bridgeStyle,
+      waterColor: rv.waterColor,
+      shallowColor: rv.shallowColor,
+      angleOffset: rv.angleOffset,
+    }));
+
+    const cargoCars = this.activeCargo.map((c) => ({
+      id: c.id,
+      goodsName: c.goodsName,
+      destinationName: LOCATIONS[c.destinationId]?.name ?? 'Town',
+      fromHopeTown: c.fromHopeTown,
+    }));
+
     const renderState: RenderState = {
       width: this.viewportW,
       height: this.viewportH,
+      zoom: CAMERA_ZOOM,
       cameraX: this.cameraX,
       cameraY: 0,
       shakeX,
@@ -1352,6 +1652,8 @@ export class IronLineEngine {
       dustTint: closestLoc.dustTint,
       loopCircumferenceMeters: LOOP_CIRCUMFERENCE_METERS,
       landmarks,
+      rivers,
+      lightningArcs: this.lightningArcs,
       time: this.time,
       train: {
         x: this.trainX,
@@ -1363,14 +1665,23 @@ export class IronLineEngine {
         recoil: this.recoil,
         muzzleFlash: this.muzzleFlash,
         activeWeapon: this.activeWeapon,
+        locomotiveId: this.locomotiveId,
         upgrades: this.upgrades,
+        cargoCars,
         hitFlash: this.hitFlash,
         portTurretAngle: this.portTurretAngle,
         starboardTurretAngle: this.starboardTurretAngle,
         flakAngle: this.flakAngle,
+        nosePortAngle: this.nosePortAngle,
+        noseStarboardAngle: this.noseStarboardAngle,
+        siegeAngle: this.siegeAngle,
         portFlash: this.portFlash,
         starboardFlash: this.starboardFlash,
         flakFlash: this.flakFlash,
+        nosePortFlash: this.nosePortFlash,
+        noseStarboardFlash: this.noseStarboardFlash,
+        siegeFlash: this.siegeFlash,
+        flameActiveTimer: this.flameActiveTimer,
         steamBlastTimer: this.steamBlastTimer,
         steamBlastRadius: this.steamBlastRadius,
       },
@@ -1394,18 +1705,23 @@ export class IronLineEngine {
   }
 
   private getMaxForwardSpeed(): number {
-    return 320 + this.upgrades.steamBoiler * 65;
+    return getLocomotiveMaxForwardPxPerSec(
+      this.locomotiveId,
+      this.upgrades.steamBoiler
+    );
   }
 
   private getMaxReverseSpeed(): number {
-    return 200 + this.upgrades.steamBoiler * 35;
+    const fwd = this.getMaxForwardSpeed();
+    return Math.round(fwd * 0.62);
   }
 
   private getAimAngle(): number {
     const gunnerWorldX = this.trainX - 35;
     const gunnerWorldY = 0;
-    const mouseWorldX = this.mouseScreenX - this.viewportW * 0.5 + this.cameraX;
-    const mouseWorldY = this.mouseScreenY - this.viewportH * 0.5;
+    const mouseWorldX =
+      (this.mouseScreenX - this.viewportW * 0.5) / CAMERA_ZOOM + this.cameraX;
+    const mouseWorldY = (this.mouseScreenY - this.viewportH * 0.5) / CAMERA_ZOOM;
     return Math.atan2(mouseWorldY - gunnerWorldY, mouseWorldX - gunnerWorldX);
   }
 
@@ -1417,20 +1733,29 @@ export class IronLineEngine {
     this.muzzleFlash = Math.max(0, this.muzzleFlash - dt * 16);
     this.portFlash = Math.max(0, this.portFlash - dt * 16);
     this.starboardFlash = Math.max(0, this.starboardFlash - dt * 16);
+    this.nosePortFlash = Math.max(0, this.nosePortFlash - dt * 16);
+    this.noseStarboardFlash = Math.max(0, this.noseStarboardFlash - dt * 16);
     this.flakFlash = Math.max(0, this.flakFlash - dt * 14);
+    this.siegeFlash = Math.max(0, this.siegeFlash - dt * 12);
+    this.flameActiveTimer = Math.max(0, this.flameActiveTimer - dt);
     this.steamBlastTimer = Math.max(0, this.steamBlastTimer - dt);
 
-    // Recharge pressurized steam blast
+    // Decay crackling tesla lightning arcs
+    for (let i = this.lightningArcs.length - 1; i >= 0; i--) {
+      const arc = this.lightningArcs[i];
+      arc.life -= dt;
+      arc.alpha = Math.max(0, arc.life / arc.maxLife);
+      if (arc.life <= 0) this.lightningArcs.splice(i, 1);
+    }
+
     const steamRate = 9.5 + this.upgrades.steamBoiler * 2.8;
     this.steamCharge = Math.min(100, this.steamCharge + steamRate * dt);
 
-    // Advance wasteland Day clock so HopeTown provides supplies everyday
     this.dayElapsed += dt;
     if (this.dayElapsed >= DAY_DURATION_SECONDS) {
       this.advanceDay(false);
     }
 
-    // Passive hull maintenance when Dr. Mara Lind (Medic) is riding aboard
     if (this.crew.medicAboard && this.hp > 0 && this.hp < this.maxHp) {
       this.medicHealTimer += dt;
       if (this.medicHealTimer >= 4.0) {
@@ -1450,6 +1775,7 @@ export class IronLineEngine {
     this.updateChimneySmoke(dt);
     this.updatePlayerWeapon(dt);
     this.updateAutoTurrets(dt);
+    this.updateDreadnoughtSystems(dt);
     this.updateSpawning(dt);
     this.updateObstacles();
     this.updateProjectiles(dt);
@@ -1458,7 +1784,6 @@ export class IronLineEngine {
     this.updateParticles(dt);
     this.updateFloatingTexts(dt);
 
-    // Sync React HUD at ~18Hz for smooth counters without excess React renders
     this.hudSyncTimer += dt;
     if (this.hudSyncTimer >= 0.055) {
       this.hudSyncTimer = 0;
@@ -1480,21 +1805,20 @@ export class IronLineEngine {
 
     const maxFwd = this.getMaxForwardSpeed();
     const maxRev = this.getMaxReverseSpeed();
-    const accel = 320 + this.upgrades.steamBoiler * 68;
-    const brakeForce = 460 + this.upgrades.steamBoiler * 55;
+    const expressBoost = this.locomotiveId === 'caledonian_812' ? 1.85 : 1;
+    const accel = (340 + this.upgrades.steamBoiler * 72) * expressBoost;
+    const brakeForce = (490 + this.upgrades.steamBoiler * 60) * expressBoost;
 
     if (forward && !reverse) {
       this.trainVx = Math.min(maxFwd, this.trainVx + accel * dt);
     } else if (reverse && !forward) {
       if (this.trainVx > 12) {
-        // Active iron air-brakes when slowing down from forward travel
         this.trainVx = Math.max(0, this.trainVx - brakeForce * dt);
       } else {
         this.trainVx = Math.max(-maxRev, this.trainVx - accel * 0.85 * dt);
       }
     } else {
-      // Natural railway rolling coast friction
-      const drag = 78;
+      const drag = 86;
       if (Math.abs(this.trainVx) < drag * dt) {
         this.trainVx = 0;
       } else {
@@ -1505,21 +1829,16 @@ export class IronLineEngine {
     this.throttle =
       this.trainVx >= 0 ? this.trainVx / maxFwd : this.trainVx / maxRev;
 
-    // Seamless circular ring travel (no dead ends — wraps continuously around the 7,200m loop)
     const stepX = this.trainVx * dt;
     this.trainX += stepX;
     this.totalDistancePx += Math.abs(stepX);
 
-    // Discover towns, outposts, HopeTown, and warehouses as you steam past them
     for (const id of LOCATION_ORDER) {
       const loc = LOCATIONS[id];
       const ringDist = Math.abs(signedRingDeltaPx(this.trainX, loc.worldX));
-      if (!this.discoveredLocations.includes(id) && ringDist <= 560) {
+      if (!this.discoveredLocations.includes(id) && ringDist <= 620) {
         this.discoveredLocations.push(id);
-        this.showBanner(
-          `Discovered ${loc.name} (${loc.distanceMeters} m)`,
-          2.6
-        );
+        this.showBanner(`Discovered ${loc.name} (${loc.distanceMeters} m)`, 2.6);
       }
       if (
         this.waypointLocationId === id &&
@@ -1529,7 +1848,6 @@ export class IronLineEngine {
       }
     }
 
-    // Wheel coupling rod animation & rhythmic steam chug sound
     const deltaDist = Math.abs(stepX);
     this.wheelPhase += stepX * 0.055;
     if (Math.abs(this.trainVx) > 22) {
@@ -1540,26 +1858,27 @@ export class IronLineEngine {
       }
     }
 
-    // Smooth predictive camera framing: train sits left-of-center when pushing right
+    // Frame locomotive + coupled cars nicely inside the larger tactical view
+    const carTailOffset = Math.min(110, this.activeCargo.length * 26);
     const leadOffset = Math.max(
-      -90,
-      Math.min(220, 140 + (this.trainVx / maxFwd) * 95)
+      -120,
+      Math.min(240, 125 - carTailOffset + (this.trainVx / maxFwd) * 105)
     );
     const targetCamX = this.trainX + leadOffset;
-    this.cameraX += (targetCamX - this.cameraX) * Math.min(1, dt * 4.2);
+    this.cameraX += (targetCamX - this.cameraX) * Math.min(1, dt * 4.5);
   }
 
   private updateChimneySmoke(dt: number) {
-    const speedRatio = Math.min(1, Math.abs(this.trainVx) / 240);
-    const rate = 0.095 - speedRatio * 0.055;
+    const speedRatio = Math.min(1, Math.abs(this.trainVx) / 280);
+    const rate = 0.09 - speedRatio * 0.055;
     this.smokeTimer -= dt;
     if (this.smokeTimer <= 0) {
-      this.smokeTimer = Math.max(0.035, rate);
+      this.smokeTimer = Math.max(0.03, rate);
       const chimneyX = this.trainX + 58;
       this.particles.push({
         x: chimneyX + (Math.random() - 0.5) * 4,
         y: (Math.random() - 0.5) * 4,
-        vx: -30 - speedRatio * 55 + (Math.random() - 0.5) * 18,
+        vx: -30 - speedRatio * 65 + (Math.random() - 0.5) * 18,
         vy: -18 - Math.random() * 24,
         size: 7 + speedRatio * 4,
         endSize: 28 + speedRatio * 18,
@@ -1572,12 +1891,11 @@ export class IronLineEngine {
         vrot: 0,
       });
 
-      // Occasional glowing coal ember sparks from chimney
       if (Math.random() < 0.32 + this.upgrades.steamBoiler * 0.08) {
         this.particles.push({
           x: chimneyX,
           y: 0,
-          vx: -45 - speedRatio * 65 + (Math.random() - 0.5) * 30,
+          vx: -45 - speedRatio * 75 + (Math.random() - 0.5) * 30,
           vy: (Math.random() - 0.5) * 45,
           size: 2.4,
           endSize: 0.6,
@@ -1666,7 +1984,7 @@ export class IronLineEngine {
         isExplosive: stats.explosiveRadius > 0,
         isPiercing: stats.pierce > 1,
         isFlak: false,
-        life: id === 'shotgun' ? 0.52 : 1.15,
+        life: id === 'shotgun' ? 0.58 : 1.3,
         damage: stats.damage,
         pierceLeft: stats.pierce,
         hitIds: new Set<number>(),
@@ -1675,7 +1993,6 @@ export class IronLineEngine {
       });
     }
 
-    // Eject spinning brass shell casing from cab hatch
     const ejectAngle = aim + Math.PI * 0.55 + (Math.random() - 0.5) * 0.4;
     this.particles.push({
       x: this.trainX - 35,
@@ -1704,28 +2021,32 @@ export class IronLineEngine {
   }
 
   private updateAutoTurrets(dt: number) {
+    const loco = LOCOMOTIVES[this.locomotiveId];
+    const turretDmgMult = loco.extraArmament ? 1.25 : 1.0;
+
+    // 1. Standard Side-Tank Auto-Turrets (scales up to Lv 5!)
     const tankLvl = this.upgrades.tankTurrets;
     if (tankLvl >= 1) {
       this.portCooldown = Math.max(0, this.portCooldown - dt);
-      const portX = this.trainX + 12;
-      const portY = -23;
-      const range = 340 + tankLvl * 42;
+      const portX = this.trainX + 10;
+      const portY = -24;
+      const range = 390 + tankLvl * 45;
       const target = this.findNearestZombie(portX, portY, range, 'top');
       if (target) {
         const desired = Math.atan2(target.y - portY, target.x - portX);
         this.portTurretAngle = lerpAngle(this.portTurretAngle, desired, dt * 11);
         if (this.portCooldown <= 0 && Math.abs(angleDiff(this.portTurretAngle, desired)) < 0.35) {
-          this.fireSideTurret(portX, portY, this.portTurretAngle, tankLvl, true);
-          this.portCooldown = Math.max(0.11, 0.34 - tankLvl * 0.055);
+          this.fireSideTurret(portX, portY, this.portTurretAngle, tankLvl, 'port', turretDmgMult);
+          this.portCooldown = Math.max(0.085, 0.34 - tankLvl * 0.052);
         }
       }
     }
 
     if (tankLvl >= 2) {
       this.starboardCooldown = Math.max(0, this.starboardCooldown - dt);
-      const sbX = this.trainX + 12;
-      const sbY = 23;
-      const range = 340 + tankLvl * 42;
+      const sbX = this.trainX + 10;
+      const sbY = 24;
+      const range = 390 + tankLvl * 45;
       const target = this.findNearestZombie(sbX, sbY, range, 'bottom');
       if (target) {
         const desired = Math.atan2(target.y - sbY, target.x - sbX);
@@ -1734,44 +2055,208 @@ export class IronLineEngine {
           this.starboardCooldown <= 0 &&
           Math.abs(angleDiff(this.starboardTurretAngle, desired)) < 0.35
         ) {
-          this.fireSideTurret(sbX, sbY, this.starboardTurretAngle, tankLvl, false);
-          this.starboardCooldown = Math.max(0.11, 0.34 - tankLvl * 0.055);
+          this.fireSideTurret(sbX, sbY, this.starboardTurretAngle, tankLvl, 'starboard', turretDmgMult);
+          this.starboardCooldown = Math.max(0.085, 0.34 - tankLvl * 0.052);
         }
       }
     }
 
+    // 2. GWR Pannier Tank Built-In Extra Twin Forward Nose Cannons!
+    if (loco.extraArmament) {
+      const noseLvl = Math.max(3, tankLvl);
+      this.nosePortCooldown = Math.max(0, this.nosePortCooldown - dt);
+      const npx = this.trainX + 48;
+      const npy = -24;
+      const npTarget = this.findNearestZombie(npx, npy, 520, 'top');
+      if (npTarget) {
+        const desired = Math.atan2(npTarget.y - npy, npTarget.x - npx);
+        this.nosePortAngle = lerpAngle(this.nosePortAngle, desired, dt * 12);
+        if (this.nosePortCooldown <= 0 && Math.abs(angleDiff(this.nosePortAngle, desired)) < 0.38) {
+          this.fireSideTurret(npx, npy, this.nosePortAngle, noseLvl, 'nosePort', turretDmgMult);
+          this.nosePortCooldown = 0.2;
+        }
+      }
+
+      this.noseStarboardCooldown = Math.max(0, this.noseStarboardCooldown - dt);
+      const nsx = this.trainX + 48;
+      const nsy = 24;
+      const nsTarget = this.findNearestZombie(nsx, nsy, 520, 'bottom');
+      if (nsTarget) {
+        const desired = Math.atan2(nsTarget.y - nsy, nsTarget.x - nsx);
+        this.noseStarboardAngle = lerpAngle(this.noseStarboardAngle, desired, dt * 12);
+        if (this.noseStarboardCooldown <= 0 && Math.abs(angleDiff(this.noseStarboardAngle, desired)) < 0.38) {
+          this.fireSideTurret(nsx, nsy, this.noseStarboardAngle, noseLvl, 'noseStarboard', turretDmgMult);
+          this.noseStarboardCooldown = 0.2;
+        }
+      }
+    }
+
+    // 3. Rear Cab Roof Explosive Flak Autocannon
     const flakLvl = this.upgrades.cabFlak;
     if (flakLvl >= 1) {
       this.flakCooldown = Math.max(0, this.flakCooldown - dt);
       const fx = this.trainX - 63;
       const fy = 0;
-      const range = 470 + flakLvl * 48;
+      const range = 540 + flakLvl * 52;
       const target = this.findPriorityFlakTarget(fx, fy, range);
       if (target) {
         const desired = Math.atan2(target.y - fy, target.x - fx);
-        this.flakAngle = lerpAngle(this.flakAngle, desired, dt * 7);
+        this.flakAngle = lerpAngle(this.flakAngle, desired, dt * 7.5);
         if (this.flakCooldown <= 0 && Math.abs(angleDiff(this.flakAngle, desired)) < 0.28) {
-          this.flakCooldown = Math.max(0.65, 1.55 - flakLvl * 0.22);
+          this.flakCooldown = Math.max(0.52, 1.5 - flakLvl * 0.2);
           this.flakFlash = 1;
           this.projectiles.push({
             x: fx + Math.cos(this.flakAngle) * 24,
             y: fy + Math.sin(this.flakAngle) * 24,
-            vx: Math.cos(this.flakAngle) * 690,
-            vy: Math.sin(this.flakAngle) * 690,
+            vx: Math.cos(this.flakAngle) * 740,
+            vy: Math.sin(this.flakAngle) * 740,
             fromEnemy: false,
             color: '#FF8C3B',
             radius: 5.5,
             isExplosive: true,
             isPiercing: false,
             isFlak: true,
-            life: 1.1,
-            damage: 45 + flakLvl * 28,
+            life: 1.2,
+            damage: Math.round((45 + flakLvl * 32) * turretDmgMult),
             pierceLeft: 1,
             hitIds: new Set<number>(),
-            explosiveRadius: 85 + flakLvl * 14,
-            knockback: 240,
+            explosiveRadius: 88 + flakLvl * 15,
+            knockback: 250,
           });
           soundEngine.playTurretShot(true);
+        }
+      }
+    }
+  }
+
+  private updateDreadnoughtSystems(dt: number) {
+    const loco = LOCOMOTIVES[this.locomotiveId];
+    const dmgMult = loco.extraArmament ? 1.25 : 1.0;
+
+    // 1. Flamethrower Sponsons (burns flanking hordes!)
+    const flameLvl = this.upgrades.flameSponsons;
+    if (flameLvl > 0) {
+      this.flameCooldown = Math.max(0, this.flameCooldown - dt);
+      const reach = 175 + flameLvl * 28;
+      const nearbyFlank = this.zombies.some(
+        (z) => Math.abs(z.x - this.trainX) <= 105 && Math.abs(z.y) <= reach
+      );
+      if (nearbyFlank && this.flameCooldown <= 0) {
+        this.flameCooldown = 0.26;
+        this.flameActiveTimer = 0.34;
+        const dmg = Math.round((18 + flameLvl * 13) * dmgMult);
+        for (let i = this.zombies.length - 1; i >= 0; i--) {
+          const z = this.zombies[i];
+          if (Math.abs(z.x - this.trainX) <= 108 && Math.abs(z.y) <= reach) {
+            z.knockVy += Math.sign(z.y || 1) * 95;
+            this.damageZombie(z, dmg, '#FF9E30');
+          }
+        }
+        // Embers spraying from twin side flame projectors
+        for (let k = 0; k < 6; k++) {
+          const side = k % 2 === 0 ? -1 : 1;
+          this.particles.push({
+            x: this.trainX - 6 + (Math.random() - 0.5) * 28,
+            y: side * (42 + Math.random() * 25),
+            vx: this.trainVx * 0.35 + (Math.random() - 0.5) * 110,
+            vy: side * (160 + Math.random() * 140),
+            size: 6,
+            endSize: 1.5,
+            color: k % 3 === 0 ? '#FFE894' : '#FF7224',
+            alpha: 0.9,
+            life: 0.28 + Math.random() * 0.16,
+            maxLife: 0.44,
+            kind: 'spark',
+            rot: 0,
+            vrot: 0,
+          });
+        }
+      }
+    }
+
+    // 2. Boiler Arc Tesla Spire (chains lightning between nearby zombies!)
+    const teslaLvl = this.upgrades.teslaCoil;
+    if (teslaLvl > 0) {
+      this.teslaCooldown = Math.max(0, this.teslaCooldown - dt);
+      if (this.teslaCooldown <= 0 && this.zombies.length > 0) {
+        const range = 340 + teslaLvl * 42;
+        const spireX = this.trainX + 24;
+        const spireY = 0;
+        const candidates = this.zombies
+          .map((z) => ({ z, d: Math.hypot(z.x - spireX, z.y - spireY) }))
+          .filter((item) => item.d <= range)
+          .sort((a, b) => a.d - b.d);
+
+        if (candidates.length > 0) {
+          this.teslaCooldown = Math.max(0.68, 1.8 - teslaLvl * 0.22);
+          const chainCount = 1 + teslaLvl;
+          const arcDmg = Math.round((34 + teslaLvl * 22) * dmgMult);
+          const hitChain = candidates.slice(0, chainCount).map((c) => c.z);
+
+          let prevX = spireX;
+          let prevY = spireY;
+          for (const target of hitChain) {
+            const pts: Array<{ x: number; y: number }> = [{ x: prevX, y: prevY }];
+            const segs = 4;
+            for (let s = 1; s < segs; s++) {
+              const t = s / segs;
+              pts.push({
+                x: prevX + (target.x - prevX) * t + (Math.random() - 0.5) * 24,
+                y: prevY + (target.y - prevY) * t + (Math.random() - 0.5) * 24,
+              });
+            }
+            pts.push({ x: target.x, y: target.y });
+            this.lightningArcs.push({
+              points: pts,
+              alpha: 1,
+              life: 0.22,
+              maxLife: 0.22,
+            });
+            prevX = target.x;
+            prevY = target.y;
+            target.vx *= 0.25;
+            target.vy *= 0.25;
+            this.damageZombie(target, arcDmg, '#9BE8FF');
+          }
+          soundEngine.playTurretShot(false);
+        }
+      }
+    }
+
+    // 3. Foredeck Siege Howitzer (long-range heavy artillery barrage!)
+    const siegeLvl = this.upgrades.siegeMortar;
+    if (siegeLvl > 0) {
+      this.siegeCooldown = Math.max(0, this.siegeCooldown - dt);
+      const sx = this.trainX + 48;
+      const sy = 0;
+      const range = 740 + siegeLvl * 55;
+      const target = this.findPriorityFlakTarget(sx, sy, range);
+      if (target) {
+        const desired = Math.atan2(target.y - sy, target.x - sx);
+        this.siegeAngle = lerpAngle(this.siegeAngle, desired, dt * 6);
+        if (this.siegeCooldown <= 0 && Math.abs(angleDiff(this.siegeAngle, desired)) < 0.35) {
+          this.siegeCooldown = Math.max(1.35, 3.6 - siegeLvl * 0.44);
+          this.siegeFlash = 1;
+          this.shakeMag = Math.max(this.shakeMag, 4.5);
+          this.projectiles.push({
+            x: sx + Math.cos(this.siegeAngle) * 28,
+            y: sy + Math.sin(this.siegeAngle) * 28,
+            vx: Math.cos(this.siegeAngle) * 640,
+            vy: Math.sin(this.siegeAngle) * 640,
+            fromEnemy: false,
+            color: '#FF6B35',
+            radius: 7.2,
+            isExplosive: true,
+            isPiercing: false,
+            isFlak: true,
+            life: 1.45,
+            damage: Math.round((105 + siegeLvl * 48) * dmgMult),
+            pierceLeft: 1,
+            hitIds: new Set<number>(),
+            explosiveRadius: 125 + siegeLvl * 18,
+            knockback: 360,
+          });
+          soundEngine.playWeaponFire('launcher');
         }
       }
     }
@@ -1782,30 +2267,33 @@ export class IronLineEngine {
     y: number,
     angle: number,
     level: number,
-    isPort: boolean
+    slot: 'port' | 'starboard' | 'nosePort' | 'noseStarboard',
+    dmgMult: number
   ) {
-    if (isPort) this.portFlash = 1;
-    else this.starboardFlash = 1;
+    if (slot === 'port') this.portFlash = 1;
+    else if (slot === 'starboard') this.starboardFlash = 1;
+    else if (slot === 'nosePort') this.nosePortFlash = 1;
+    else this.noseStarboardFlash = 1;
 
     const spread = (Math.random() - 0.5) * 0.08;
     const a = angle + spread;
     this.projectiles.push({
       x: x + Math.cos(a) * 16,
       y: y + Math.sin(a) * 16,
-      vx: Math.cos(a) * 920,
-      vy: Math.sin(a) * 920,
+      vx: Math.cos(a) * 960,
+      vy: Math.sin(a) * 960,
       fromEnemy: false,
       color: level >= 4 ? '#9BE5FF' : '#F7C95C',
       radius: 2.6,
       isExplosive: false,
       isPiercing: level >= 4,
       isFlak: false,
-      life: 0.72,
-      damage: 13 + level * 6,
-      pierceLeft: level >= 4 ? 2 : 1,
+      life: 0.78,
+      damage: Math.round((14 + level * 6.5) * dmgMult),
+      pierceLeft: level >= 5 ? 3 : level >= 4 ? 2 : 1,
       hitIds: new Set<number>(),
       explosiveRadius: 0,
-      knockback: 55,
+      knockback: 58,
     });
     soundEngine.playTurretShot(false);
   }
@@ -1821,7 +2309,6 @@ export class IronLineEngine {
     for (const z of this.zombies) {
       const d = Math.hypot(z.x - x, z.y - y);
       if (d > range) continue;
-      // Gently favor zombies on the turret's own flank
       const sidePenalty =
         (preferSide === 'top' && z.y > 40) ||
         (preferSide === 'bottom' && z.y < -40)
@@ -1854,7 +2341,7 @@ export class IronLineEngine {
             : z.kind === 'spitter'
               ? 350
               : 100;
-      const p = weight - d * 0.4;
+      const p = weight - d * 0.35;
       if (p > bestPriority) {
         bestPriority = p;
         best = z;
@@ -1864,14 +2351,17 @@ export class IronLineEngine {
   }
 
   private updateSpawning(dt: number) {
-    // Track obstacles & crates ahead of locomotive around the circular ring, avoiding every landmark apron
-    if (this.trainX + this.viewportW * 0.85 > this.nextObstacleX) {
-      let spawnX = Math.max(this.nextObstacleX, this.trainX + this.viewportW * 0.8);
+    const viewWorldHalfW = (this.viewportW * 0.65) / CAMERA_ZOOM;
+
+    if (this.trainX + viewWorldHalfW > this.nextObstacleX) {
+      let spawnX = Math.max(this.nextObstacleX, this.trainX + viewWorldHalfW);
       for (const id of LOCATION_ORDER) {
         const delta = signedRingDeltaPx(spawnX, LOCATIONS[id].worldX);
-        if (Math.abs(delta) < 320) {
-          spawnX += 350;
-        }
+        if (Math.abs(delta) < 340) spawnX += 360;
+      }
+      for (const rv of RIVER_CROSSINGS) {
+        const delta = signedRingDeltaPx(spawnX, rv.worldX);
+        if (Math.abs(delta) < rv.widthPx + 120) spawnX += rv.widthPx + 140;
       }
       const hp = 85 + this.wave * 26;
       this.obstacles.push({
@@ -1886,16 +2376,18 @@ export class IronLineEngine {
         hitFlash: 0,
         coinBonus: 14 + this.wave * 3,
       });
-      this.nextObstacleX = spawnX + 940 + Math.random() * 520;
+      this.nextObstacleX = spawnX + 980 + Math.random() * 520;
     }
 
-    if (this.trainX + this.viewportW * 0.85 > this.nextCrateX) {
-      let crateX = Math.max(this.nextCrateX, this.trainX + this.viewportW * 0.8);
+    if (this.trainX + viewWorldHalfW > this.nextCrateX) {
+      let crateX = Math.max(this.nextCrateX, this.trainX + viewWorldHalfW);
       for (const id of LOCATION_ORDER) {
         const delta = signedRingDeltaPx(crateX, LOCATIONS[id].worldX);
-        if (Math.abs(delta) < 300) {
-          crateX += 330;
-        }
+        if (Math.abs(delta) < 310) crateX += 330;
+      }
+      for (const rv of RIVER_CROSSINGS) {
+        const delta = signedRingDeltaPx(crateX, rv.worldX);
+        if (Math.abs(delta) < rv.widthPx + 100) crateX += rv.widthPx + 120;
       }
       const side = Math.random() < 0.5 ? -1 : 1;
       const hp = 40 + this.wave * 8;
@@ -1903,7 +2395,7 @@ export class IronLineEngine {
         id: this.nextEntityId++,
         kind: 'crate',
         x: crateX,
-        y: side * (78 + Math.random() * 55),
+        y: side * (80 + Math.random() * 65),
         width: 30,
         height: 30,
         hp,
@@ -1911,10 +2403,9 @@ export class IronLineEngine {
         hitFlash: 0,
         coinBonus: 18 + this.wave * 4,
       });
-      this.nextCrateX = crateX + 620 + Math.random() * 380;
+      this.nextCrateX = crateX + 660 + Math.random() * 380;
     }
 
-    // One-minute cooldown between waves once every zombie in the wave is dead
     if (this.wavePhase === 'COOLDOWN') {
       this.waveCooldownTimer = Math.max(0, this.waveCooldownTimer - dt);
       if (this.waveCooldownTimer <= 0) {
@@ -1923,7 +2414,6 @@ export class IronLineEngine {
       return;
     }
 
-    // Check whether all zombies in this wave have been spawned and eliminated
     if (
       this.waveZombiesSpawned >= this.waveTotalZombies &&
       this.zombies.length === 0
@@ -1935,32 +2425,26 @@ export class IronLineEngine {
       this.score += bonus * 5;
       this.saveHighScore();
 
-      // Dawn of a new day on each cleared wave -> HopeTown daily supplies & fresh town contracts
       this.advanceDay(true);
+      this.autosave(`Autosave · Wave ${this.wave} Cleared`);
 
       soundEngine.playUpgrade();
       const nearby = this.getNearbyLocation();
       const hint = nearby
         ? `Press E at ${nearby.name}`
         : !this.crew.survivorAboard
-          ? 'Drive Clockwise to Ashford Signal Box (360m) for Eli'
-          : 'Day ' +
-            this.day +
-            ' dawned · Trade between 6 towns (800–1,000 Coins) or visit HopeTown';
-      this.showBanner(
-        `Wave ${this.wave} Cleared! +${bonus} Coins · ${hint}`,
-        4.8
-      );
+          ? 'Drive Forward (D) to Ashford Signal Box (360m) for Eli'
+          : `Day ${this.day} dawned · Haul cargo between towns (800–1,000 Coins) or visit Grand Trainyard`;
+      this.showBanner(`Wave ${this.wave} Cleared! +${bonus} Coins · ${hint}`, 4.8);
       this.emitHud();
       return;
     }
 
-    // Slower-paced zombie spawning up to the exact wave quota
     if (this.waveZombiesSpawned < this.waveTotalZombies) {
-      const maxActive = Math.min(20, 6 + this.wave * 2);
+      const maxActive = Math.min(22, 6 + this.wave * 2);
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0 && this.zombies.length < maxActive) {
-        const baseInterval = Math.max(0.95, 2.4 - (this.wave - 1) * 0.14);
+        const baseInterval = Math.max(0.9, 2.35 - (this.wave - 1) * 0.14);
         this.spawnTimer = baseInterval * (0.85 + Math.random() * 0.35);
 
         const isBossWave = this.wave % 3 === 0;
@@ -1991,8 +2475,8 @@ export class IronLineEngine {
   }
 
   private spawnZombie(kind: ZombieKind) {
-    const halfW = this.viewportW * 0.58;
-    const halfH = this.viewportH * 0.58;
+    const halfW = (this.viewportW * 0.56) / CAMERA_ZOOM;
+    const halfH = (this.viewportH * 0.56) / CAMERA_ZOOM;
     let x = this.cameraX;
     let y = 0;
 
@@ -2002,19 +2486,15 @@ export class IronLineEngine {
     } else {
       const edge = Math.random();
       if (edge < 0.45) {
-        // Ahead down the wasteland
         x = this.cameraX + halfW + 30 + Math.random() * 90;
         y = (Math.random() - 0.5) * halfH * 1.65;
       } else if (edge < 0.72) {
-        // Upper treeline flank
         x = this.cameraX + (Math.random() - 0.35) * halfW * 1.8;
         y = -halfH - 28;
       } else if (edge < 0.94) {
-        // Lower wasteland flank
         x = this.cameraX + (Math.random() - 0.35) * halfW * 1.8;
         y = halfH + 28;
       } else {
-        // Rear pursuer
         x = this.cameraX - halfW - 30;
         y = (Math.random() - 0.5) * halfH * 1.4;
       }
@@ -2078,20 +2558,19 @@ export class IronLineEngine {
   }
 
   private updateObstacles() {
-    const plowReach = this.upgrades.ramPlow > 0 ? 105 + this.upgrades.ramPlow * 6 : 84;
+    const plowReach = this.upgrades.ramPlow > 0 ? 105 + this.upgrades.ramPlow * 7 : 84;
+    const cullLeft = this.cameraX - (this.viewportW * 1.4) / CAMERA_ZOOM;
 
     for (let i = this.obstacles.length - 1; i >= 0; i--) {
       const obs = this.obstacles[i];
       obs.hitFlash = Math.max(0, obs.hitFlash - 0.14);
 
-      // Cull far behind camera
-      if (obs.x < this.cameraX - this.viewportW * 1.4) {
+      if (obs.x < cullLeft) {
         this.obstacles.splice(i, 1);
         continue;
       }
 
       if (obs.kind === 'barricade') {
-        // Check train front ramming barricade
         const frontX = this.trainX + plowReach;
         if (
           frontX >= obs.x - obs.width / 2 &&
@@ -2100,25 +2579,22 @@ export class IronLineEngine {
           const speed = Math.abs(this.trainVx);
           if (this.trainVx > 20) {
             const ramDmg =
-              (35 + this.upgrades.ramPlow * 55) * Math.max(0.5, speed / 150);
+              (38 + this.upgrades.ramPlow * 60) * Math.max(0.5, speed / 150);
             obs.hp -= ramDmg;
             obs.hitFlash = 1;
             soundEngine.playRamCrush();
             this.shakeMag = Math.max(this.shakeMag, 8);
 
-            // Hull takes reduced collision damage based on Ram Plow level
             const selfDmg = Math.max(
-              3,
-              Math.round(16 * (1 - this.upgrades.ramPlow * 0.2))
+              2,
+              Math.round(16 * (1 - Math.min(0.9, this.upgrades.ramPlow * 0.18)))
             );
             this.damageTrain(selfDmg);
 
             if (obs.hp <= 0) {
               this.destroyObstacle(i);
-              // Slight slowdown plowing through
-              this.trainVx *= 0.65 + this.upgrades.ramPlow * 0.06;
+              this.trainVx *= Math.min(0.95, 0.65 + this.upgrades.ramPlow * 0.06);
             } else {
-              // Bounce locomotive slightly back if barricade holds
               this.trainX = obs.x - obs.width / 2 - plowReach - 2;
               this.trainVx = -45;
             }
@@ -2195,13 +2671,13 @@ export class IronLineEngine {
       }
 
       if (p.fromEnemy) {
-        // Acid glob vs E2 Locomotive AABB
         if (
           p.x >= this.trainX - 80 &&
           p.x <= this.trainX + 82 &&
           Math.abs(p.y) <= 36
         ) {
-          this.damageTrain(p.damage);
+          const acidReduction = Math.min(0.45, this.upgrades.reactiveSpikes * 0.08);
+          this.damageTrain(Math.max(2, Math.round(p.damage * (1 - acidReduction))));
           for (let s = 0; s < 8; s++) {
             const a = Math.random() * Math.PI * 2;
             this.particles.push({
@@ -2225,7 +2701,6 @@ export class IronLineEngine {
         continue;
       }
 
-      // Player / Turret projectile vs Obstacles
       let consumed = false;
       for (let oi = this.obstacles.length - 1; oi >= 0; oi--) {
         const obs = this.obstacles[oi];
@@ -2249,7 +2724,6 @@ export class IronLineEngine {
         continue;
       }
 
-      // Player / Turret projectile vs Zombies
       for (let zi = this.zombies.length - 1; zi >= 0; zi--) {
         const z = this.zombies[zi];
         if (p.hitIds.has(z.id)) continue;
@@ -2293,10 +2767,8 @@ export class IronLineEngine {
   ) {
     soundEngine.playExplosion();
     this.shakeMag = Math.max(this.shakeMag, 8.5);
-
     this.addDecal(x, y, radius * 0.48, 'scorch');
 
-    // Expanding shockwave ring
     this.particles.push({
       x,
       y,
@@ -2313,7 +2785,6 @@ export class IronLineEngine {
       vrot: 0,
     });
 
-    // Fireball & soot cloud
     for (let k = 0; k < 22; k++) {
       const a = Math.random() * Math.PI * 2;
       const spd = 40 + Math.random() * 210;
@@ -2334,7 +2805,6 @@ export class IronLineEngine {
       });
     }
 
-    // AoE damage to zombies
     for (let zi = this.zombies.length - 1; zi >= 0; zi--) {
       const z = this.zombies[zi];
       const dx = z.x - x;
@@ -2350,7 +2820,6 @@ export class IronLineEngine {
       }
     }
 
-    // AoE damage to nearby obstacles
     for (let oi = this.obstacles.length - 1; oi >= 0; oi--) {
       const obs = this.obstacles[oi];
       if (Math.hypot(obs.x - x, obs.y - y) <= radius + 34) {
@@ -2364,8 +2833,9 @@ export class IronLineEngine {
   private updateZombies(dt: number) {
     const trainMinX = this.trainX - 82;
     const trainMaxX =
-      this.trainX + (this.upgrades.ramPlow > 0 ? 102 + this.upgrades.ramPlow * 5 : 83);
-    const trainHalfH = 35;
+      this.trainX + (this.upgrades.ramPlow > 0 ? 104 + this.upgrades.ramPlow * 6 : 83);
+    const trainHalfH = this.upgrades.reactiveSpikes > 0 ? 41 : 35;
+    const maxRelocateDist = (this.viewportW * 1.2) / CAMERA_ZOOM;
 
     for (let i = this.zombies.length - 1; i >= 0; i--) {
       const z = this.zombies[i];
@@ -2374,18 +2844,18 @@ export class IronLineEngine {
       z.attackCooldown = Math.max(0, z.attackCooldown - dt);
       z.spitCooldown = Math.max(0, z.spitCooldown - dt);
 
-      // Relocate zombies that fall far off-screen so every zombie in the wave can be hunted down
       const distFromCam = Math.hypot(z.x - this.cameraX, z.y);
-      if (distFromCam > this.viewportW * 1.25) {
+      if (distFromCam > maxRelocateDist) {
         const aheadSign = this.trainVx < -20 ? -1 : 1;
-        z.x = this.cameraX + aheadSign * (this.viewportW * 0.58 + 30 + Math.random() * 60);
+        const halfW = (this.viewportW * 0.56) / CAMERA_ZOOM;
+        const halfH = (this.viewportH * 0.56) / CAMERA_ZOOM;
+        z.x = this.cameraX + aheadSign * (halfW + 30 + Math.random() * 60);
         z.y =
           z.kind === 'boss'
             ? (Math.random() - 0.5) * 40
-            : (Math.random() - 0.5) * this.viewportH * 0.85;
+            : (Math.random() - 0.5) * halfH * 1.5;
       }
 
-      // Target nearest point on the E2 locomotive hull
       const targetX = Math.max(trainMinX + 10, Math.min(trainMaxX - 10, z.x));
       const targetY = Math.max(-trainHalfH + 6, Math.min(trainHalfH - 6, z.y));
       const dx = targetX - z.x;
@@ -2393,8 +2863,7 @@ export class IronLineEngine {
       const dist = Math.hypot(dx, dy);
       z.angle = Math.atan2(dy, dx);
 
-      // Bile Spitter stops at medium distance and launches acid glob
-      if (z.kind === 'spitter' && dist < 310 && dist > 130) {
+      if (z.kind === 'spitter' && dist < 330 && dist > 130) {
         z.vx *= 0.85;
         z.vy *= 0.85;
         if (z.spitCooldown <= 0) {
@@ -2427,13 +2896,11 @@ export class IronLineEngine {
         z.walkPhase += dt * (z.kind === 'runner' ? 14 : 7.5);
       }
 
-      // Apply knockback decay
       z.x += (z.vx + z.knockVx) * dt;
       z.y += (z.vy + z.knockVy) * dt;
       z.knockVx *= Math.pow(0.06, dt);
       z.knockVy *= Math.pow(0.06, dt);
 
-      // Soft separation between neighboring zombies
       for (let j = i - 1; j >= 0 && j > i - 10; j--) {
         const other = this.zombies[j];
         const sx = z.x - other.x;
@@ -2452,7 +2919,6 @@ export class IronLineEngine {
         }
       }
 
-      // Collision between Zombie & E2 Locomotive Hull
       const clampedX = Math.max(trainMinX, Math.min(trainMaxX, z.x));
       const clampedY = Math.max(-trainHalfH, Math.min(trainHalfH, z.y));
       const cdx = z.x - clampedX;
@@ -2460,42 +2926,52 @@ export class IronLineEngine {
       const cDist = Math.hypot(cdx, cdy);
 
       if (cDist < z.radius) {
-        // Push zombie cleanly outside locomotive boundary
         const nx = cDist > 0.001 ? cdx / cDist : z.x >= this.trainX ? 1 : -1;
         const ny = cDist > 0.001 ? cdy / cDist : z.y >= 0 ? 1 : -1;
         z.x = clampedX + nx * (z.radius + 1);
         z.y = clampedY + ny * (z.radius + 1);
 
-        // Front Ram Plow / Train momentum crush check!
         const hittingFront = z.x > this.trainX + 62 && this.trainVx > 75;
         const hittingRear = z.x < this.trainX - 66 && this.trainVx < -65;
 
         if (hittingFront || hittingRear) {
           const speedFactor = Math.abs(this.trainVx) / 150;
           const ramBase = hittingFront
-            ? 28 + this.upgrades.ramPlow * 46
+            ? 30 + this.upgrades.ramPlow * 50
             : 22;
           const ramDamage = Math.round(ramBase * speedFactor);
           z.knockVx += Math.sign(this.trainVx) * (320 + this.upgrades.ramPlow * 85);
           z.knockVy += (z.y >= 0 ? 1 : -1) * (150 + Math.random() * 90);
           soundEngine.playRamCrush();
           this.shakeMag = Math.max(this.shakeMag, 4.5);
-          this.damageZombie(z, ramDamage, '#FFAE42', hittingFront && this.upgrades.ramPlow > 0 ? 'RAM!' : undefined);
+          this.damageZombie(
+            z,
+            ramDamage,
+            '#FFAE42',
+            hittingFront && this.upgrades.ramPlow > 0 ? 'RAM!' : undefined
+          );
 
-          // Reduced collision recoil damage to train if armored with Ram Plow
           if (z.attackCooldown <= 0) {
             z.attackCooldown = 0.65;
-            const reduction = hittingFront ? this.upgrades.ramPlow * 0.18 : 0;
+            const reduction = hittingFront
+              ? Math.min(0.9, this.upgrades.ramPlow * 0.18)
+              : 0;
             const selfDmg = Math.max(1, Math.round(z.damage * 0.45 * (1 - reduction)));
             this.damageTrain(selfDmg);
           }
         } else if (z.attackCooldown <= 0) {
-          // Zombie claws at the locomotive side tanks / cab
           z.attackCooldown = 0.95;
           z.attackSwing = 1;
-          const armorReduction = this.upgrades.boilerArmor * 0.08;
+          const armorReduction = Math.min(0.45, this.upgrades.boilerArmor * 0.09);
           const dmg = Math.max(2, Math.round(z.damage * (1 - armorReduction)));
           this.damageTrain(dmg);
+
+          // Saw-Skirt & Iron Cage Thorns Counter-Damage!
+          if (this.upgrades.reactiveSpikes > 0) {
+            const thornsDmg = 24 + this.upgrades.reactiveSpikes * 22;
+            z.knockVy += Math.sign(z.y || 1) * 180;
+            this.damageZombie(z, thornsDmg, '#E89020', 'SAW!');
+          }
         }
       }
     }
@@ -2510,7 +2986,6 @@ export class IronLineEngine {
     z.hp -= amount;
     z.hitFlash = 1;
 
-    // Hit particles
     for (let k = 0; k < 5; k++) {
       const a = Math.random() * Math.PI * 2;
       const spd = 45 + Math.random() * 110;
@@ -2547,7 +3022,6 @@ export class IronLineEngine {
       this.addDecal(z.x, z.y, z.radius * 1.15, 'ichor');
       this.dropCoins(z.x, z.y, z.coinValue);
 
-      // Death splatter burst
       for (let k = 0; k < (z.kind === 'boss' ? 32 : 10); k++) {
         const a = Math.random() * Math.PI * 2;
         const spd = 40 + Math.random() * (z.kind === 'boss' ? 240 : 140);
@@ -2614,16 +3088,15 @@ export class IronLineEngine {
       const dy = -c.y;
       const dist = Math.hypot(dx, dy);
 
-      // Coins magnetize smoothly into the E2 locomotive (near train immediately, or after 0.65s from anywhere)
-      if (dist < 260 || c.age > 0.65) {
-        const pull = 340 + c.age * 420;
+      if (dist < 300 || c.age > 0.6) {
+        const pull = 360 + c.age * 460;
         const nx = dx / (dist || 1);
         const ny = dy / (dist || 1);
         c.x += nx * pull * dt;
         c.y += ny * pull * dt;
       }
 
-      if (dist < 46) {
+      if (dist < 48) {
         this.coins += c.value;
         this.coinsList.splice(i, 1);
         soundEngine.playCoinPickup();
@@ -2710,6 +3183,9 @@ export class IronLineEngine {
   }
 
   private getInteractPromptFor(loc: MapLocationDefinition): string {
+    if (loc.kind === 'trainyard') {
+      return 'Open Trainyard Dealership (E)';
+    }
     if (loc.kind === 'hopetown') {
       return this.day > this.hopeTownLastClaimedDay
         ? 'HopeTown Daily Supply (E)'
@@ -2719,9 +3195,7 @@ export class IronLineEngine {
       const hasDropoff = this.activeCargo.some(
         (c) => c.destinationId === loc.id
       );
-      return hasDropoff
-        ? 'Deliver Freight (E)'
-        : 'Town Freight Exchange (E)';
+      return hasDropoff ? 'Deliver Freight (E)' : 'Town Freight Exchange (E)';
     }
     if (loc.kind === 'warehouse') {
       const stocked = isWarehouseStocked(loc.id, this.warehouses, this.wave);
@@ -2730,24 +3204,16 @@ export class IronLineEngine {
       return 'Raid Warehouse (E)';
     }
     if (loc.npcId === 'survivor') {
-      return this.crew.survivorAboard
-        ? 'Talk to Survivor (E)'
-        : 'Meet Survivor (E)';
+      return this.crew.survivorAboard ? 'Talk to Survivor (E)' : 'Meet Survivor (E)';
     }
     if (loc.npcId === 'pillager') {
-      return this.crew.pillagerAboard
-        ? 'Talk to Pillager (E)'
-        : 'Meet Pillager (E)';
+      return this.crew.pillagerAboard ? 'Talk to Pillager (E)' : 'Meet Pillager (E)';
     }
     if (loc.npcId === 'ordnance') {
-      return this.crew.ordnanceAboard
-        ? 'Ordnance Resupply (E)'
-        : 'Meet Armorer (E)';
+      return this.crew.ordnanceAboard ? 'Ordnance Resupply (E)' : 'Meet Armorer (E)';
     }
     if (loc.npcId === 'medic') {
-      return this.crew.medicAboard
-        ? 'Field Clinic Patch (E)'
-        : 'Meet Field Medic (E)';
+      return this.crew.medicAboard ? 'Field Clinic Patch (E)' : 'Meet Field Medic (E)';
     }
     if (loc.npcId === 'mechanic') {
       return 'Talk to Mechanic (E)';
@@ -2784,6 +3250,13 @@ export class IronLineEngine {
         ? (this.townContracts[nearby.id] ?? []).map((c) => ({ ...c }))
         : [];
 
+    const maxKmh = getLocomotiveMaxSpeedKmh(
+      this.locomotiveId,
+      this.upgrades.steamBoiler
+    );
+    const maxPx = this.getMaxForwardSpeed();
+    const speedKmh = Math.round((this.trainVx / maxPx) * maxKmh);
+
     return {
       hp: Math.ceil(this.hp),
       maxHp: this.maxHp,
@@ -2793,9 +3266,7 @@ export class IronLineEngine {
       day: this.day,
       dayProgress: Math.min(1, this.dayElapsed / DAY_DURATION_SECONDS),
       distanceMeters: Math.floor(this.totalDistancePx / PIXELS_PER_METER),
-      trainPositionMeters: Math.floor(
-        wrapMeters(this.trainX / PIXELS_PER_METER)
-      ),
+      trainPositionMeters: Math.floor(wrapMeters(this.trainX / PIXELS_PER_METER)),
       wave: this.wave,
       wavePhase: this.wavePhase,
       waveTotalZombies: this.waveTotalZombies,
@@ -2805,6 +3276,11 @@ export class IronLineEngine {
       nearbyLocationName: nearby ? nearby.name : null,
       waypointLocationId: this.waypointLocationId,
       regionLabel: this.getRegionLabel(),
+      locomotiveId: this.locomotiveId,
+      ownedLocomotives: [...this.ownedLocomotives],
+      maxTrainUpgradeLevel: 4 + LOCOMOTIVES[this.locomotiveId].extraUpgradeLevels,
+      maxCargoCapacity: LOCOMOTIVES[this.locomotiveId].cargoCapacity,
+      maxSpeedKmh: maxKmh,
       crew: { ...this.crew },
       warehouses: clonedWarehouses,
       discoveredLocations: [...this.discoveredLocations],
@@ -2825,7 +3301,7 @@ export class IronLineEngine {
       lastHopeTownSummary: this.lastHopeTownSummary
         ? { ...this.lastHopeTownSummary }
         : null,
-      speedKmh: Math.round((this.trainVx / 320) * 72),
+      speedKmh,
       throttle: this.throttle,
       steamCharge: Math.floor(this.steamCharge),
       activeWeapon: this.activeWeapon,
