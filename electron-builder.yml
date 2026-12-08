@@ -2,6 +2,7 @@ appId: com.ironline.e2
 productName: Iron Line E2
 copyright: Copyright © 2026 Iron Line E2
 asar: true
+npmRebuild: false
 
 directories:
   output: release
@@ -11,6 +12,7 @@ files:
   - electron/**/*
   - package.json
   - "!dist/**/*.map"
+  - "!node_modules/**/*"
 
 win:
   target:
@@ -20,7 +22,7 @@ win:
     - target: nsis
       arch:
         - x64
-  artifactName: "${productName}-${version}-win-${arch}-${target}.${ext}"
+  artifactName: "Iron-Line-E2-${version}-win-${arch}-${target}.${ext}"
 
 nsis:
   oneClick: false
@@ -29,7 +31,7 @@ nsis:
   createStartMenuShortcut: true
 
 portable:
-  artifactName: "${productName}-${version}-win-${arch}-portable.${ext}"
+  artifactName: "Iron-Line-E2-${version}-win-${arch}-portable.${ext}"
 
 mac:
   category: public.app-category.action-games
@@ -42,7 +44,7 @@ mac:
       arch:
         - x64
         - arm64
-  artifactName: "${productName}-${version}-mac-${arch}.${ext}"
+  artifactName: "Iron-Line-E2-${version}-mac-${arch}.${ext}"
 
 linux:
   category: Game
@@ -53,4 +55,4 @@ linux:
     - target: tar.gz
       arch:
         - x64
-  artifactName: "${productName}-${version}-linux-${arch}.${ext}"
+  artifactName: "Iron-Line-E2-${version}-linux-${arch}.${ext}"

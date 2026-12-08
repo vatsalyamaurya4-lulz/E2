@@ -92,7 +92,7 @@ jobs:
           node-version: 22
 
       - name: Install dependencies
-        run: npm install
+        run: npm install --no-audit --no-fund
 
       - name: Set package version
         run: npm version "${{ needs.prepare.outputs.version }}" --no-git-tag-version --allow-same-version
