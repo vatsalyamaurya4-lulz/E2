@@ -22,9 +22,10 @@ win:
     - target: nsis
       arch:
         - x64
-  artifactName: "Iron-Line-E2-${version}-win-${arch}-${target}.${ext}"
+  artifactName: "Iron-Line-E2-${version}-win-${arch}.${ext}"
 
 nsis:
+  artifactName: "Iron-Line-E2-${version}-win-${arch}-nsis.${ext}"
   oneClick: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
