@@ -1,6 +1,9 @@
 import {
   FlameIcon,
+  LockIcon,
+  MapIcon,
   PauseIcon,
+  UserIcon,
   VolumeOffIcon,
   VolumeOnIcon,
   WrenchIcon,
@@ -18,9 +21,19 @@ interface GameHudProps {
   muted: boolean;
   onToggleMute: () => void;
   onOpenWorkshop: () => void;
+  onOpenMap: () => void;
+  onOpenInteract: () => void;
   onTogglePause: () => void;
   onSelectWeapon: (id: WeaponId) => void;
   onTriggerSteam: () => void;
+  onSkipCooldown: () => void;
+}
+
+function formatCooldown(seconds: number): string {
+  const clamped = Math.max(0, Math.ceil(seconds));
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
 export function GameHud({
@@ -28,9 +41,12 @@ export function GameHud({
   muted,
   onToggleMute,
   onOpenWorkshop,
+  onOpenMap,
+  onOpenInteract,
   onTogglePause,
   onSelectWeapon,
   onTriggerSteam,
+  onSkipCooldown,
 }: GameHudProps) {
   const hpRatio = hud.maxHp > 0 ? Math.max(0, Math.min(1, hud.hp / hud.maxHp)) : 0;
   const hullStatus =
@@ -96,31 +112,66 @@ export function GameHud({
             </div>
           </div>
 
-          {/* Top-Center: Sector, Wave, Distance */}
-          <div className="hidden md:flex flex-col items-center gap-2">
-            <div className="flex items-center gap-3 rounded-md border border-[#F2EDE4]/10 bg-[#181615]/85 px-5 py-2.5 text-sm backdrop-blur-sm">
-              <span className="font-display text-lg font-bold tracking-wide text-[#F2EDE4]">
-                Sector {hud.sectorIndex}: {hud.sectorName}
-              </span>
-              <span aria-hidden="true" className="text-[#6E675E]">
-                ·
-              </span>
-              <span className="font-mono text-xs font-semibold text-[#D6CEC2] tabular-nums">
-                Wave {hud.wave}
-              </span>
-              <span aria-hidden="true" className="text-[#6E675E]">
-                ·
-              </span>
-              <span className="font-mono text-xs text-[#BFB6A8] tabular-nums">
-                {hud.distanceMeters} m
-              </span>
-              <span aria-hidden="true" className="text-[#6E675E]">
-                ·
-              </span>
-              <span className="font-mono text-xs text-[#BFB6A8] tabular-nums">
-                {hud.kills} Kills
-              </span>
-            </div>
+          {/* Top-Center: Location, Wave Progress & Intermission Actions */}
+          <div className="pointer-events-auto flex flex-col items-center gap-2">
+            {hud.wavePhase === 'COOLDOWN' ? (
+              <div className="flex flex-wrap items-center justify-center gap-2.5 rounded-md border border-[#E89020]/35 bg-[#181615]/92 px-4 py-2.5 text-sm backdrop-blur-sm">
+                <span className="font-display text-lg font-bold tracking-wide text-[#6BE694]">
+                  Intermission
+                </span>
+                <span aria-hidden="true" className="text-[#6E675E]">
+                  ·
+                </span>
+                <span className="text-xs font-medium text-[#E5DFD5]">
+                  {hud.currentLocationName}
+                </span>
+                <span aria-hidden="true" className="text-[#6E675E]">
+                  ·
+                </span>
+                <span className="font-mono text-xs font-semibold text-[#F5BE49] tabular-nums">
+                  Next Wave {formatCooldown(hud.waveCooldownSeconds)}
+                </span>
+                <button
+                  type="button"
+                  onClick={onOpenInteract}
+                  className="inline-flex items-center gap-1.5 rounded bg-[#E89020] px-3 py-1 text-xs font-semibold text-[#161412] transition-colors hover:bg-[#F3A033] whitespace-nowrap cursor-pointer"
+                >
+                  <UserIcon className="h-3.5 w-3.5" />
+                  <span>{hud.interactPromptLabel}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onSkipCooldown}
+                  className="rounded border border-[#F2EDE4]/18 bg-[#242220] px-2.5 py-1 text-xs font-medium text-[#E5DFD5] transition-colors hover:border-[#E89020]/50 whitespace-nowrap cursor-pointer"
+                >
+                  Start Wave {hud.wave + 1}
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-3 rounded-md border border-[#F2EDE4]/10 bg-[#181615]/85 px-5 py-2.5 text-sm backdrop-blur-sm">
+                <span className="font-display text-lg font-bold tracking-wide text-[#F2EDE4]">
+                  {hud.currentLocationName}
+                </span>
+                <span aria-hidden="true" className="text-[#6E675E]">
+                  ·
+                </span>
+                <span className="font-mono text-xs font-semibold text-[#D6CEC2] tabular-nums">
+                  Wave {hud.wave}
+                </span>
+                <span aria-hidden="true" className="text-[#6E675E]">
+                  ·
+                </span>
+                <span className="font-mono text-xs font-semibold text-[#F5BE49] tabular-nums">
+                  {hud.waveZombiesRemaining} / {hud.waveTotalZombies} Zombies
+                </span>
+                <span aria-hidden="true" className="hidden md:inline text-[#6E675E]">
+                  ·
+                </span>
+                <span className="hidden md:inline font-mono text-xs text-[#BFB6A8] tabular-nums">
+                  {hud.kills} Kills
+                </span>
+              </div>
+            )}
 
             {hud.bossActive && (
               <div className="w-80 rounded-md border border-[#DC3B3B]/45 bg-[#1B1514]/92 px-4 py-2 backdrop-blur-sm">
@@ -144,8 +195,32 @@ export function GameHud({
             )}
           </div>
 
-          {/* Top-Right: Workshop, Mute, Pause */}
+          {/* Top-Right: Rail Map, Workshop, Mute, Pause */}
           <div className="pointer-events-auto flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenMap}
+              className={`inline-flex items-center gap-2 rounded-md px-3.5 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                hud.crew.survivorAboard
+                  ? hud.wavePhase === 'COOLDOWN'
+                    ? 'border border-[#6BE694]/45 bg-[#1D2822]/92 text-[#D5F5DF] hover:border-[#6BE694]'
+                    : 'border border-[#F2EDE4]/15 bg-[#181615]/88 text-[#F2EDE4] hover:border-[#E89020]/50'
+                  : 'border border-[#F2EDE4]/10 bg-[#181615]/75 text-[#8E867B] hover:border-[#F2EDE4]/25'
+              }`}
+              title={
+                hud.crew.survivorAboard
+                  ? 'Open Wasteland Railway Map (M)'
+                  : 'Rescue the Survivor during intermission to unlock Map'
+              }
+            >
+              {hud.crew.survivorAboard ? (
+                <MapIcon className="h-4 w-4 text-[#6BE694]" />
+              ) : (
+                <LockIcon className="h-3.5 w-3.5" />
+              )}
+              <span>{hud.crew.survivorAboard ? 'Map (M)' : 'Map Locked'}</span>
+            </button>
+
             <button
               type="button"
               onClick={onOpenWorkshop}
@@ -181,7 +256,7 @@ export function GameHud({
           </div>
         </div>
 
-        {/* Transient Sector / Wave Notification */}
+        {/* Transient Wave Notification */}
         {hud.bannerMessage && (
           <div className="mx-auto mt-1 rounded-md border border-[#E89020]/35 bg-[#181615]/90 px-5 py-2 text-center text-sm font-semibold text-[#F6E4C4] backdrop-blur-sm">
             {hud.bannerMessage}
@@ -287,7 +362,7 @@ export function GameHud({
 
         {/* Bottom-Right: Compact Controls Reminder */}
         <div className="hidden xl:block rounded-md border border-[#F2EDE4]/8 bg-[#181615]/75 px-3.5 py-2 text-xs text-[#AFA598]">
-          D / A Drive · Mouse Shoot · R Reload
+          D / A Drive · E Interact · M Map · R Reload
         </div>
       </div>
     </div>

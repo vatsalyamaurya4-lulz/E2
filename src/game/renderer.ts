@@ -1,5 +1,24 @@
-import { SECTORS } from './catalog';
-import type { TrainUpgradesState, WeaponId, ZombieKind } from './types';
+import type {
+  LocationId,
+  LocationKind,
+  NpcId,
+  TrainUpgradesState,
+  WeaponId,
+  ZombieKind,
+} from './types';
+
+export interface RenderLandmark {
+  x: number;
+  locationId: LocationId;
+  locationName: string;
+  kind: LocationKind;
+  npcId?: NpcId;
+  npcPresent: boolean;
+  warehouseStocked: boolean;
+  pillagerAboard: boolean;
+  intermissionActive: boolean;
+  promptText: string | null;
+}
 
 export interface RenderTrain {
   x: number;
@@ -113,7 +132,9 @@ export interface RenderState {
   cameraY: number;
   shakeX: number;
   shakeY: number;
-  sectorIndex: number;
+  groundTint: string;
+  dustTint: string;
+  landmark: RenderLandmark | null;
   time: number;
   train: RenderTrain;
   zombies: RenderZombie[];
@@ -141,11 +162,10 @@ export function renderGameScene(
   state: RenderState
 ) {
   const { width, height } = state;
-  const sector = SECTORS[state.sectorIndex % SECTORS.length];
 
   ctx.save();
-  // Base wasteland earth
-  ctx.fillStyle = sector.groundTint;
+  // Base wasteland earth (tinted by current railway location)
+  ctx.fillStyle = state.groundTint;
   ctx.fillRect(0, 0, width, height);
 
   // Translate to world coordinates (track centerline is y = 0)
@@ -158,10 +178,13 @@ export function renderGameScene(
   const viewTop = state.cameraY - height * 0.65;
   const viewBottom = state.cameraY + height * 0.65;
 
-  drawWastelandGround(ctx, viewLeft, viewRight, viewTop, viewBottom, sector.dustTint);
+  drawWastelandGround(ctx, viewLeft, viewRight, viewTop, viewBottom, state.dustTint);
   drawRailwayTrack(ctx, viewLeft, viewRight);
   drawDecals(ctx, state.decals, viewLeft, viewRight);
-  drawWastelandProps(ctx, viewLeft, viewRight);
+  drawWastelandProps(ctx, viewLeft, viewRight, state.landmark?.x ?? null);
+  if (state.landmark) {
+    drawLocationLandmark(ctx, state.landmark, state.time, viewLeft, viewRight);
+  }
   drawObstacles(ctx, state.obstacles);
   drawCoins(ctx, state.coins, state.time);
   drawZombies(ctx, state.zombies);
@@ -314,7 +337,8 @@ function drawRailwayTrack(
 function drawWastelandProps(
   ctx: CanvasRenderingContext2D,
   viewLeft: number,
-  viewRight: number
+  viewRight: number,
+  landmarkX: number | null
 ) {
   const chunkSize = 320;
   const startChunk = Math.floor(viewLeft / chunkSize) - 1;
@@ -327,6 +351,11 @@ function drawWastelandProps(
       const rType = hash2d(seed);
       const px = c * chunkSize + hash2d(seed + 7) * (chunkSize - 80) + 40;
       const py = side * (115 + hash2d(seed + 13) * 210);
+
+      // Keep the upper station/warehouse siding clear of random props
+      if (landmarkX !== null && side === -1 && Math.abs(px - landmarkX) < 250) {
+        continue;
+      }
 
       if (rType < 0.24) {
         // Ruined brick depot foundation wall
@@ -1550,6 +1579,282 @@ function drawCrosshair(
     ctx.arc(0, 0, 2.1, 0, Math.PI * 2);
     ctx.fill();
   }
+  ctx.restore();
+}
+
+function drawLocationLandmark(
+  ctx: CanvasRenderingContext2D,
+  landmark: RenderLandmark,
+  time: number,
+  viewLeft: number,
+  viewRight: number
+) {
+  if (landmark.x + 260 < viewLeft || landmark.x - 260 > viewRight) return;
+
+  ctx.save();
+  ctx.translate(landmark.x, 0);
+
+  // Siding platform (sits directly above the railway embankment y = -114 to -66)
+  ctx.fillStyle = 'rgba(0,0,0,0.42)';
+  ctx.fillRect(-138, -110, 276, 48);
+
+  ctx.fillStyle = landmark.kind === 'warehouse' ? '#3B3936' : '#43382E';
+  ctx.fillRect(-134, -114, 268, 46);
+
+  // Platform wooden planks or concrete joints
+  ctx.strokeStyle = 'rgba(20, 17, 14, 0.45)';
+  ctx.lineWidth = 1.2;
+  const step = landmark.kind === 'warehouse' ? 34 : 18;
+  for (let px = -124; px <= 124; px += step) {
+    ctx.beginPath();
+    ctx.moveTo(px, -114);
+    ctx.lineTo(px, -68);
+    ctx.stroke();
+  }
+
+  // Trackside caution curb stripe
+  ctx.fillStyle = landmark.intermissionActive ? '#D98A2B' : '#7D684E';
+  ctx.fillRect(-134, -72, 268, 4);
+
+  // Iron mooring bollards along platform edge
+  ctx.fillStyle = '#1E1C1B';
+  for (const bx of [-114, -38, 38, 114]) {
+    ctx.beginPath();
+    ctx.arc(bx, -75, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (landmark.kind === 'warehouse') {
+    // Large industrial top-down freight warehouse building
+    ctx.fillStyle = 'rgba(0,0,0,0.48)';
+    ctx.fillRect(-142, -220, 284, 110);
+
+    // Corrugated steel roof base
+    ctx.fillStyle = '#2A2F32';
+    ctx.fillRect(-138, -224, 276, 110);
+
+    // Roof ridge line
+    ctx.fillStyle = '#3B4246';
+    ctx.fillRect(-138, -224, 276, 54);
+    ctx.fillStyle = '#1D2123';
+    ctx.fillRect(-138, -171, 276, 3);
+
+    // Corrugated metal ribs
+    ctx.strokeStyle = 'rgba(15, 18, 20, 0.35)';
+    ctx.lineWidth = 1.5;
+    for (let rx = -130; rx <= 130; rx += 14) {
+      ctx.beginPath();
+      ctx.moveTo(rx, -224);
+      ctx.lineTo(rx, -114);
+      ctx.stroke();
+    }
+
+    // Skylights & exhaust vents on roof
+    for (const sx of [-78, 0, 78]) {
+      ctx.fillStyle = '#1B1F22';
+      ctx.fillRect(sx - 18, -206, 36, 16);
+      ctx.fillStyle = landmark.warehouseStocked
+        ? 'rgba(245, 190, 73, 0.28)'
+        : 'rgba(90, 100, 108, 0.2)';
+      ctx.fillRect(sx - 15, -203, 30, 10);
+    }
+
+    // Loading bay shutter doors facing track
+    for (const dx of [-72, 0, 72]) {
+      ctx.fillStyle = landmark.warehouseStocked ? '#4D4740' : '#141312';
+      ctx.fillRect(dx - 22, -121, 44, 9);
+      if (landmark.warehouseStocked) {
+        ctx.fillStyle = '#E89020';
+        ctx.fillRect(dx - 4, -118, 8, 4); // brass padlock glint
+      }
+    }
+
+    // Stacked supply crates on loading dock
+    if (landmark.warehouseStocked) {
+      const crates = [
+        { x: -102, y: -104, s: 18 },
+        { x: -80, y: -100, s: 15 },
+        { x: 82, y: -105, s: 19 },
+        { x: 105, y: -99, s: 14 },
+      ];
+      for (const cr of crates) {
+        ctx.fillStyle = '#6B4A2B';
+        ctx.fillRect(cr.x, cr.y, cr.s, cr.s);
+        ctx.strokeStyle = '#3B2716';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(cr.x, cr.y, cr.s, cr.s);
+      }
+    } else {
+      // Scattered planks after raid
+      ctx.fillStyle = '#4B3726';
+      ctx.fillRect(-94, -98, 16, 4);
+      ctx.fillRect(78, -94, 14, 4);
+    }
+  } else {
+    // Outpost structures by NPC type
+    if (landmark.npcId === 'survivor') {
+      // Ashford Siding brick signal box
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      ctx.fillRect(-102, -186, 98, 74);
+      ctx.fillStyle = '#4A3128';
+      ctx.fillRect(-106, -190, 98, 76);
+      ctx.fillStyle = '#2E3134';
+      ctx.fillRect(-110, -194, 106, 68);
+      ctx.fillStyle = '#3D4247';
+      ctx.fillRect(-110, -194, 106, 33);
+      // Warm glowing signal lantern box
+      ctx.fillStyle = '#F5BE49';
+      ctx.fillRect(-20, -124, 10, 6);
+    } else if (landmark.npcId === 'pillager') {
+      // Rustbelt Switchyard derailed boxcar + scrap shelter + burning oil drum
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      ctx.fillRect(-124, -196, 140, 68);
+      ctx.fillStyle = '#563428';
+      ctx.fillRect(-128, -200, 140, 66);
+      ctx.strokeStyle = '#331E17';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-128, -200, 140, 66);
+      ctx.fillStyle = '#3F271E';
+      ctx.fillRect(-124, -172, 132, 10);
+
+      // Flickering burning barrel campfire on platform
+      const flicker = 0.78 + Math.sin(time * 14) * 0.22;
+      const fireGrad = ctx.createRadialGradient(-24, -92, 4, -24, -92, 44 * flicker);
+      fireGrad.addColorStop(0, 'rgba(255, 160, 48, 0.52)');
+      fireGrad.addColorStop(1, 'rgba(255, 120, 20, 0)');
+      ctx.fillStyle = fireGrad;
+      ctx.beginPath();
+      ctx.arc(-24, -92, 44 * flicker, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#262423';
+      ctx.beginPath();
+      ctx.arc(-24, -92, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FF9C33';
+      ctx.beginPath();
+      ctx.arc(-24, -92, 5.5 * flicker, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Signalman's Shed stone workshop & overhead crane beam
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      ctx.fillRect(-120, -204, 174, 88);
+      ctx.fillStyle = '#3C3A36';
+      ctx.fillRect(-124, -208, 174, 92);
+      ctx.fillStyle = '#4B4842';
+      ctx.fillRect(-124, -208, 174, 46);
+      // Yellow steel crane gantry rail
+      ctx.fillStyle = '#C98A2C';
+      ctx.fillRect(-130, -126, 260, 7);
+      ctx.fillStyle = '#22201E';
+      ctx.fillRect(-130, -126, 12, 14);
+      ctx.fillRect(118, -126, 12, 14);
+    }
+  }
+
+  // Draw standing NPC figure on the siding platform during wave intermission
+  if (landmark.npcPresent) {
+    const nx = landmark.npcId === 'pillager' ? 12 : 34;
+    const ny = -90;
+    const bob = Math.sin(time * 4.5) * 1.4;
+
+    // Warm interactive beacon halo under NPC
+    const pulse = 18 + Math.sin(time * 5) * 3.5;
+    ctx.strokeStyle =
+      landmark.npcId === 'survivor'
+        ? 'rgba(107, 230, 148, 0.65)'
+        : landmark.npcId === 'pillager'
+          ? 'rgba(245, 190, 73, 0.7)'
+          : 'rgba(155, 229, 255, 0.65)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(nx, ny, pulse, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // NPC shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.beginPath();
+    ctx.ellipse(nx + 2, ny + 4, 10, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Coat / shoulders
+    ctx.fillStyle =
+      landmark.npcId === 'survivor'
+        ? '#3E6B5C'
+        : landmark.npcId === 'pillager'
+          ? '#6E2D24'
+          : '#2E5B78';
+    ctx.beginPath();
+    ctx.ellipse(nx, ny + bob, 11, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Head / cap
+    ctx.fillStyle =
+      landmark.npcId === 'survivor'
+        ? '#D9B996'
+        : landmark.npcId === 'pillager'
+          ? '#B94632'
+          : '#D4A857';
+    ctx.beginPath();
+    ctx.arc(nx, ny + bob, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Lantern / Crowbar / Wrench held in hand
+    if (landmark.npcId === 'survivor') {
+      const glow = ctx.createRadialGradient(nx + 12, ny + 6, 1, nx + 12, ny + 6, 22);
+      glow.addColorStop(0, 'rgba(255, 214, 102, 0.85)');
+      glow.addColorStop(1, 'rgba(255, 214, 102, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(nx + 12, ny + 6, 22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFE388';
+      ctx.beginPath();
+      ctx.arc(nx + 12, ny + 6, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (landmark.npcId === 'pillager') {
+      ctx.strokeStyle = '#C5CBD0';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(nx + 8, ny - 2);
+      ctx.lineTo(nx + 17, ny + 10);
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = '#E6B84C';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(nx + 8, ny);
+      ctx.lineTo(nx + 16, ny + 9);
+      ctx.stroke();
+    }
+  }
+
+  // Station / Warehouse world signboard during intermission
+  const signLabel =
+    landmark.intermissionActive && landmark.promptText
+      ? `${landmark.locationName}  ·  ${landmark.promptText}`
+      : landmark.locationName;
+
+  ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
+  const textW = ctx.measureText(signLabel).width;
+  const boxW = textW + 26;
+  const boxH = 26;
+  const boxY = landmark.kind === 'warehouse' ? -258 : -232;
+
+  ctx.fillStyle = 'rgba(20, 18, 17, 0.92)';
+  roundRect(ctx, -boxW / 2, boxY, boxW, boxH, 5);
+  ctx.fill();
+  ctx.strokeStyle = landmark.intermissionActive
+    ? 'rgba(232, 144, 32, 0.65)'
+    : 'rgba(242, 237, 228, 0.16)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  ctx.fillStyle = landmark.intermissionActive ? '#F7D388' : '#CFC6B8';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(signLabel, 0, boxY + boxH / 2 + 0.5);
+
   ctx.restore();
 }
 

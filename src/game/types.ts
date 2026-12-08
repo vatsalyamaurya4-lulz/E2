@@ -3,6 +3,8 @@ export type GameState =
   | 'PLAYING'
   | 'PAUSED'
   | 'WORKSHOP'
+  | 'MAP'
+  | 'INTERACT'
   | 'GAME_OVER';
 
 export type WeaponId = 'pistol' | 'shotgun' | 'smg' | 'rifle' | 'launcher';
@@ -15,6 +17,48 @@ export type TrainUpgradeId =
   | 'steamBoiler';
 
 export type ZombieKind = 'shambler' | 'runner' | 'spitter' | 'brute' | 'boss';
+
+export type LocationId =
+  | 'ashford_siding'
+  | 'rustbelt_switchyard'
+  | 'ironworks_warehouse'
+  | 'foundry_warehouse'
+  | 'blackwater_warehouse'
+  | 'signalman_outpost';
+
+export type LocationKind = 'outpost' | 'warehouse';
+
+export type NpcId = 'survivor' | 'pillager' | 'mechanic';
+
+export interface MapLocationDefinition {
+  id: LocationId;
+  name: string;
+  subtitle: string;
+  kind: LocationKind;
+  mapX: number;
+  mapY: number;
+  connections: LocationId[];
+  groundTint: string;
+  dustTint: string;
+  description: string;
+  npcId?: NpcId;
+  npcName?: string;
+  npcRole?: string;
+  warehouseTier?: 1 | 2 | 3;
+  warehouseLootMin?: number;
+  warehouseLootMax?: number;
+  warehouseRestockWaves?: number;
+}
+
+export interface CrewState {
+  survivorAboard: boolean;
+  pillagerAboard: boolean;
+}
+
+export interface WarehouseStatus {
+  raidedAtWave: number | null;
+  raidsCompleted: number;
+}
 
 export interface WeaponDefinition {
   id: WeaponId;
@@ -63,6 +107,8 @@ export interface TrainUpgradesState {
   steamBoiler: number; // 0 to 4
 }
 
+export type WavePhase = 'COMBAT' | 'COOLDOWN';
+
 export interface HudSnapshot {
   hp: number;
   maxHp: number;
@@ -70,9 +116,20 @@ export interface HudSnapshot {
   score: number;
   kills: number;
   distanceMeters: number;
-  sectorIndex: number;
-  sectorName: string;
   wave: number;
+  wavePhase: WavePhase;
+  waveTotalZombies: number;
+  waveZombiesRemaining: number;
+  waveCooldownSeconds: number;
+  currentLocationId: LocationId;
+  currentLocationName: string;
+  crew: CrewState;
+  warehouses: Record<LocationId, WarehouseStatus>;
+  visitedLocations: LocationId[];
+  canInteractNow: boolean;
+  interactPromptLabel: string;
+  mechanicTuneUsedWave: number;
+  lastRaidSummary: { locationName: string; coins: number; ammoRefilled: boolean } | null;
   speedKmh: number;
   throttle: number; // -1 to 1
   steamCharge: number; // 0 to 100

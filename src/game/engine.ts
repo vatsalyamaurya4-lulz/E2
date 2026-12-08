@@ -1,9 +1,13 @@
 import { soundEngine } from './audio';
 import {
   getMaxHullHp,
+  getWaveZombieCount,
   getWeaponStats,
-  SECTORS,
+  isWarehouseStocked,
+  LOCATION_ORDER,
+  LOCATIONS,
   TRAIN_UPGRADES,
+  WAVE_COOLDOWN_SECONDS,
   WEAPON_ORDER,
   WEAPONS,
 } from './catalog';
@@ -19,11 +23,15 @@ import {
   renderGameScene,
 } from './renderer';
 import type {
+  CrewState,
   GameState,
   HudSnapshot,
+  LocationId,
   PlayerWeaponState,
   TrainUpgradeId,
   TrainUpgradesState,
+  WarehouseStatus,
+  WavePhase,
   WeaponId,
   ZombieKind,
 } from './types';
@@ -73,13 +81,30 @@ export class IronLineEngine {
   private highScore = 0;
 
   private wave = 1;
-  private waveTimer = 0;
+  private wavePhase: WavePhase = 'COMBAT';
+  private waveTotalZombies = getWaveZombieCount(1);
+  private waveZombiesSpawned = 0;
   private waveKills = 0;
-  private spawnTimer = 0.8;
+  private waveCooldownTimer = 0;
+  private spawnTimer = 1.6;
   private bossSpawnedForWave = 0;
   private nextObstacleX = 520;
   private nextCrateX = 360;
-  private nextSectorMilestone = 350;
+
+  private currentLocationId: LocationId = 'ashford_siding';
+  private stationX = 110;
+  private crew: CrewState = {
+    survivorAboard: false,
+    pillagerAboard: false,
+  };
+  private warehouses!: Record<LocationId, WarehouseStatus>;
+  private visitedLocations: LocationId[] = ['ashford_siding'];
+  private mechanicTuneUsedWave = 0;
+  private lastRaidSummary: {
+    locationName: string;
+    coins: number;
+    ammoRefilled: boolean;
+  } | null = null;
 
   private activeWeapon: WeaponId = 'pistol';
   private weapons!: Record<WeaponId, PlayerWeaponState>;
@@ -188,13 +213,29 @@ export class IronLineEngine {
     this.maxDistanceX = 0;
 
     this.wave = 1;
-    this.waveTimer = 0;
+    this.wavePhase = 'COMBAT';
+    this.waveTotalZombies = getWaveZombieCount(1);
+    this.waveZombiesSpawned = 0;
     this.waveKills = 0;
-    this.spawnTimer = 0.9;
+    this.waveCooldownTimer = 0;
+    this.spawnTimer = 1.6;
     this.bossSpawnedForWave = 0;
     this.nextObstacleX = 760;
     this.nextCrateX = 480;
-    this.nextSectorMilestone = 350;
+
+    this.currentLocationId = 'ashford_siding';
+    this.stationX = 120;
+    this.crew = {
+      survivorAboard: false,
+      pillagerAboard: false,
+    };
+    this.warehouses = {} as Record<LocationId, WarehouseStatus>;
+    for (const id of LOCATION_ORDER) {
+      this.warehouses[id] = { raidedAtWave: null, raidsCompleted: 0 };
+    }
+    this.visitedLocations = ['ashford_siding'];
+    this.mechanicTuneUsedWave = 0;
+    this.lastRaidSummary = null;
 
     this.activeWeapon = 'pistol';
     this.weapons = {
@@ -237,8 +278,235 @@ export class IronLineEngine {
     this.keys.clear();
     this.mouseDown = false;
 
-    this.showBanner('Sector 1 — Ashen Yard', 2.8);
+    this.showBanner(
+      `Ashford Siding · Wave 1 — ${this.waveTotalZombies} Zombies Incoming`,
+      3.0
+    );
     this.emitHud();
+  }
+
+  private startWave(nextWave: number) {
+    this.wave = nextWave;
+    this.wavePhase = 'COMBAT';
+    this.waveTotalZombies = getWaveZombieCount(nextWave);
+    this.waveZombiesSpawned = 0;
+    this.waveKills = 0;
+    this.waveCooldownTimer = 0;
+    this.spawnTimer = 1.6;
+    this.lastRaidSummary = null;
+    const loc = LOCATIONS[this.currentLocationId];
+    this.showBanner(
+      `${loc.name} · Wave ${this.wave} — ${this.waveTotalZombies} Zombies Incoming`,
+      2.8
+    );
+    soundEngine.playSteamWhistleBlast();
+    this.emitHud();
+  }
+
+  public skipWaveCooldown() {
+    if (this.gameState !== 'PLAYING' || this.wavePhase !== 'COOLDOWN') return;
+    this.startWave(this.wave + 1);
+  }
+
+  public openMap() {
+    if (this.gameState === 'MAP') {
+      this.setGameState('PLAYING');
+      return;
+    }
+    if (!this.crew.survivorAboard) {
+      this.showBanner(
+        'Map Locked — Take the Survivor aboard at Ashford Siding during intermission',
+        3.2
+      );
+      soundEngine.playReload();
+      this.emitHud();
+      return;
+    }
+    if (
+      this.gameState === 'PLAYING' ||
+      this.gameState === 'WORKSHOP' ||
+      this.gameState === 'INTERACT'
+    ) {
+      this.setGameState('MAP');
+    }
+  }
+
+  public openInteract() {
+    if (this.gameState === 'INTERACT') {
+      this.setGameState('PLAYING');
+      return;
+    }
+    if (this.wavePhase !== 'COOLDOWN') {
+      this.showBanner(
+        'Clear all zombies in the wave to interact during intermission',
+        2.6
+      );
+      this.emitHud();
+      return;
+    }
+    if (
+      this.gameState === 'PLAYING' ||
+      this.gameState === 'WORKSHOP' ||
+      this.gameState === 'MAP'
+    ) {
+      this.lastRaidSummary = null;
+      this.setGameState('INTERACT');
+    }
+  }
+
+  public recruitSurvivor(): boolean {
+    if (this.crew.survivorAboard || this.wavePhase !== 'COOLDOWN') return false;
+    if (this.currentLocationId !== 'ashford_siding') return false;
+    this.crew.survivorAboard = true;
+    soundEngine.playUpgrade();
+    this.spawnFloatingText(this.trainX, -48, 'RAIL MAP UNLOCKED!', '#6BE694', 1.2);
+    this.showBanner(
+      'Eli Vance boarded the E2! Press M anytime to navigate the Rail Map',
+      3.8
+    );
+    this.emitHud();
+    return true;
+  }
+
+  public recruitPillager(): boolean {
+    if (this.crew.pillagerAboard || this.wavePhase !== 'COOLDOWN') return false;
+    if (this.currentLocationId !== 'rustbelt_switchyard') return false;
+    this.crew.pillagerAboard = true;
+    soundEngine.playUpgrade();
+    this.spawnFloatingText(this.trainX, -48, 'WAREHOUSE RAIDS UNLOCKED!', '#F5BE49', 1.2);
+    this.showBanner(
+      'Krag Rusk joined your crew! Travel to Warehouses to raid for big coins',
+      3.8
+    );
+    this.emitHud();
+    return true;
+  }
+
+  public raidCurrentWarehouse(): boolean {
+    if (this.wavePhase !== 'COOLDOWN' || !this.crew.pillagerAboard) return false;
+    const loc = LOCATIONS[this.currentLocationId];
+    if (loc.kind !== 'warehouse') return false;
+    if (!isWarehouseStocked(loc.id, this.warehouses, this.wave)) return false;
+
+    const minLoot = loc.warehouseLootMin ?? 150;
+    const maxLoot = loc.warehouseLootMax ?? 200;
+    const waveScaleBonus = Math.max(0, this.wave - 1) * 18;
+    const haul =
+      Math.round(minLoot + Math.random() * (maxLoot - minLoot)) + waveScaleBonus;
+
+    this.coins += haul;
+    this.score += haul * 4;
+    this.saveHighScore();
+
+    const status = this.warehouses[loc.id];
+    status.raidedAtWave = this.wave;
+    status.raidsCompleted += 1;
+
+    // Refill active weapon ammo (or all unlocked weapons on Tier 3 Military Vault)
+    const ammoRefilled = true;
+    if (loc.warehouseTier === 3) {
+      for (const id of WEAPON_ORDER) {
+        if (this.weapons[id].unlocked) {
+          this.weapons[id].ammo = getWeaponStats(id, this.weapons[id].level).magSize;
+        }
+      }
+    } else {
+      const active = this.weapons[this.activeWeapon];
+      active.ammo = getWeaponStats(this.activeWeapon, active.level).magSize;
+    }
+    this.reloading = false;
+
+    this.lastRaidSummary = {
+      locationName: loc.name,
+      coins: haul,
+      ammoRefilled,
+    };
+
+    soundEngine.playExplosion();
+    soundEngine.playCoinPickup();
+    this.shakeMag = Math.max(this.shakeMag, 6);
+    this.spawnFloatingText(
+      this.stationX,
+      -96,
+      `+${haul} COINS RAIDED!`,
+      '#F5BE49',
+      1.3
+    );
+    this.showBanner(`Raided ${loc.name} — Stashed +${haul} Coins!`, 3.4);
+    this.emitHud();
+    return true;
+  }
+
+  public useMechanicDiscountRepair(): boolean {
+    if (this.wavePhase !== 'COOLDOWN') return false;
+    if (this.currentLocationId !== 'signalman_outpost') return false;
+    const baseCost = this.getRepairCost();
+    if (baseCost <= 0) return false;
+    const discounted = Math.max(6, Math.ceil(baseCost * 0.5));
+    if (this.coins < discounted) return false;
+    this.coins -= discounted;
+    this.hp = this.maxHp;
+    soundEngine.playUpgrade();
+    this.spawnFloatingText(this.trainX, -44, 'FIELD REPAIR COMPLETE', '#6BE694', 1.15);
+    this.emitHud();
+    return true;
+  }
+
+  public useMechanicSteamTune(): boolean {
+    if (this.wavePhase !== 'COOLDOWN') return false;
+    if (this.currentLocationId !== 'signalman_outpost') return false;
+    if (this.mechanicTuneUsedWave === this.wave) return false;
+    this.mechanicTuneUsedWave = this.wave;
+    this.steamCharge = 100;
+    this.hp = Math.min(this.maxHp, this.hp + 25);
+    soundEngine.playSteamWhistleBlast();
+    this.spawnFloatingText(
+      this.trainX,
+      -44,
+      'STEAM 100% · +25 HULL',
+      '#9BE5FF',
+      1.15
+    );
+    this.showBanner('Hilda tuned the E2 boiler (+100% Steam, +25 Hull)', 2.8);
+    this.emitHud();
+    return true;
+  }
+
+  public travelToLocation(targetId: LocationId): boolean {
+    if (!this.crew.survivorAboard || this.wavePhase !== 'COOLDOWN') return false;
+    if (targetId === this.currentLocationId) return false;
+    const loc = LOCATIONS[targetId];
+    if (!loc) return false;
+
+    // Collect any brass coins still magnetizing before departing
+    for (const c of this.coinsList) {
+      this.coins += c.value;
+    }
+    this.coinsList = [];
+
+    this.currentLocationId = targetId;
+    if (!this.visitedLocations.includes(targetId)) {
+      this.visitedLocations.push(targetId);
+    }
+
+    // Pull smoothly into the destination station platform
+    this.trainX = -50;
+    this.trainVx = 68;
+    this.throttle = 0.25;
+    this.stationX = 95;
+    this.cameraX = 65;
+    this.obstacles = [];
+    this.projectiles = [];
+    this.decals = [];
+    this.nextObstacleX = 760;
+    this.nextCrateX = 480;
+    this.lastRaidSummary = null;
+
+    soundEngine.playSteamWhistleBlast();
+    this.setGameState('PLAYING');
+    this.showBanner(`Arrived at ${loc.name} — Press E to Interact`, 3.2);
+    this.emitHud();
+    return true;
   }
 
   public startNewGame() {
@@ -284,7 +552,11 @@ export class IronLineEngine {
       return;
     }
     if (code === 'Escape' || code === 'KeyP') {
-      if (this.gameState === 'WORKSHOP') {
+      if (
+        this.gameState === 'WORKSHOP' ||
+        this.gameState === 'MAP' ||
+        this.gameState === 'INTERACT'
+      ) {
         this.setGameState('PLAYING');
       } else {
         this.togglePause();
@@ -292,9 +564,22 @@ export class IronLineEngine {
       return;
     }
     if (code === 'KeyB' || code === 'Tab') {
-      if (this.gameState === 'PLAYING' || this.gameState === 'WORKSHOP') {
-        this.toggleWorkshop();
+      if (
+        this.gameState === 'PLAYING' ||
+        this.gameState === 'WORKSHOP' ||
+        this.gameState === 'MAP' ||
+        this.gameState === 'INTERACT'
+      ) {
+        this.setGameState(this.gameState === 'WORKSHOP' ? 'PLAYING' : 'WORKSHOP');
       }
+      return;
+    }
+    if (code === 'KeyM') {
+      this.openMap();
+      return;
+    }
+    if (code === 'KeyE') {
+      this.openInteract();
       return;
     }
     if (this.gameState !== 'PLAYING') return;
@@ -504,6 +789,18 @@ export class IronLineEngine {
 
     const aimAngle = this.getAimAngle();
 
+    const loc = LOCATIONS[this.currentLocationId];
+    const npcPresent =
+      this.wavePhase === 'COOLDOWN' &&
+      ((loc.npcId === 'survivor' && !this.crew.survivorAboard) ||
+        (loc.npcId === 'pillager' && !this.crew.pillagerAboard) ||
+        loc.npcId === 'mechanic');
+    const warehouseStocked = isWarehouseStocked(
+      this.currentLocationId,
+      this.warehouses,
+      this.wave
+    );
+
     const renderState: RenderState = {
       width: this.viewportW,
       height: this.viewportH,
@@ -511,7 +808,26 @@ export class IronLineEngine {
       cameraY: 0,
       shakeX,
       shakeY,
-      sectorIndex: this.getSectorIndex(),
+      groundTint: loc.groundTint,
+      dustTint: loc.dustTint,
+      landmark:
+        this.gameState === 'TITLE_MENU'
+          ? null
+          : {
+              x: this.stationX,
+              locationId: loc.id,
+              locationName: loc.name,
+              kind: loc.kind,
+              npcId: loc.npcId,
+              npcPresent,
+              warehouseStocked,
+              pillagerAboard: this.crew.pillagerAboard,
+              intermissionActive: this.wavePhase === 'COOLDOWN',
+              promptText:
+                this.wavePhase === 'COOLDOWN'
+                  ? this.getInteractPromptLabel()
+                  : null,
+            },
       time: this.time,
       train: {
         x: this.trainX,
@@ -559,11 +875,6 @@ export class IronLineEngine {
 
   private getMaxReverseSpeed(): number {
     return 145 + this.upgrades.steamBoiler * 24;
-  }
-
-  private getSectorIndex(): number {
-    const meters = Math.floor(this.maxDistanceX / 16);
-    return Math.floor(meters / 350);
   }
 
   private getAimAngle(): number {
@@ -662,23 +973,9 @@ export class IronLineEngine {
       this.trainVx = Math.max(0, this.trainVx);
     }
 
-    // Distance & Sector progression milestones
+    // Track furthest distance covered
     if (this.trainX > this.maxDistanceX) {
       this.maxDistanceX = this.trainX;
-      const meters = Math.floor(this.maxDistanceX / 16);
-      if (meters >= this.nextSectorMilestone) {
-        const sIdx = this.getSectorIndex();
-        const sector = SECTORS[sIdx % SECTORS.length];
-        this.nextSectorMilestone += 350;
-        const bonus = 45 + sIdx * 15;
-        this.coins += bonus;
-        this.score += bonus * 5;
-        soundEngine.playUpgrade();
-        this.showBanner(
-          `Entered Sector ${sIdx + 1}: ${sector.name} (+${bonus} Coins)`,
-          3.2
-        );
-      }
     }
 
     // Wheel coupling rod animation & rhythmic steam chug sound
@@ -1008,22 +1305,6 @@ export class IronLineEngine {
   }
 
   private updateSpawning(dt: number) {
-    this.waveTimer += dt;
-    const waveThresholdKills = 12 + this.wave * 7;
-    if (this.waveKills >= waveThresholdKills || this.waveTimer >= 42) {
-      this.wave += 1;
-      this.waveTimer = 0;
-      this.waveKills = 0;
-      this.showBanner(`Wave ${this.wave} Approaching`, 2.4);
-    }
-
-    // Spawn Track Boss every 3rd wave
-    if (this.wave % 3 === 0 && this.bossSpawnedForWave !== this.wave) {
-      this.bossSpawnedForWave = this.wave;
-      this.spawnZombie('boss');
-      this.showBanner('Warning: Rail Goliath Ahead on the Track', 3.4);
-    }
-
     // Track obstacles (Barricades & Supply Crates) ahead of locomotive
     if (this.trainX + this.viewportW * 0.85 > this.nextObstacleX) {
       const hp = 85 + this.wave * 26;
@@ -1060,16 +1341,70 @@ export class IronLineEngine {
       this.nextCrateX += 540 + Math.random() * 340;
     }
 
-    // Zombie horde spawning
-    const maxZombies = Math.min(48, 13 + this.wave * 4);
-    this.spawnTimer -= dt;
-    if (this.spawnTimer <= 0 && this.zombies.length < maxZombies) {
-      const baseInterval = Math.max(0.32, 1.38 - this.wave * 0.1);
-      this.spawnTimer = baseInterval * (0.7 + Math.random() * 0.55);
+    // One-minute cooldown between waves once every zombie in the wave is dead
+    if (this.wavePhase === 'COOLDOWN') {
+      this.waveCooldownTimer = Math.max(0, this.waveCooldownTimer - dt);
+      if (this.waveCooldownTimer <= 0) {
+        this.startWave(this.wave + 1);
+      }
+      return;
+    }
 
-      const packSize = this.wave >= 4 && Math.random() < 0.35 ? 2 : 1;
-      for (let p = 0; p < packSize; p++) {
-        this.spawnZombie(this.pickZombieKind());
+    // Check whether all zombies in this wave have been spawned and eliminated
+    if (
+      this.waveZombiesSpawned >= this.waveTotalZombies &&
+      this.zombies.length === 0
+    ) {
+      this.wavePhase = 'COOLDOWN';
+      this.waveCooldownTimer = WAVE_COOLDOWN_SECONDS;
+      const bonus = 15 + this.wave * 5;
+      this.coins += bonus;
+      this.score += bonus * 5;
+      this.saveHighScore();
+
+      // Bring the current location's siding platform ahead of the locomotive if far away
+      if (Math.abs(this.stationX - this.trainX) > 260) {
+        this.stationX = this.trainX + 165;
+      }
+
+      soundEngine.playUpgrade();
+      const loc = LOCATIONS[this.currentLocationId];
+      const hint = !this.crew.survivorAboard
+        ? 'Press E to talk to the Survivor'
+        : !this.crew.pillagerAboard
+          ? 'Open Rail Map (M) to travel to Rustbelt Switchyard'
+          : `Press E at ${loc.name} or M to travel`;
+      this.showBanner(
+        `Wave ${this.wave} Cleared! +${bonus} Coins · ${hint}`,
+        4.6
+      );
+      this.emitHud();
+      return;
+    }
+
+    // Slower-paced zombie spawning up to the exact wave quota
+    if (this.waveZombiesSpawned < this.waveTotalZombies) {
+      const maxActive = Math.min(20, 6 + this.wave * 2);
+      this.spawnTimer -= dt;
+      if (this.spawnTimer <= 0 && this.zombies.length < maxActive) {
+        const baseInterval = Math.max(0.95, 2.4 - (this.wave - 1) * 0.14);
+        this.spawnTimer = baseInterval * (0.85 + Math.random() * 0.35);
+
+        const isBossWave = this.wave % 3 === 0;
+        const bossThreshold = Math.floor(this.waveTotalZombies * 0.5);
+        if (
+          isBossWave &&
+          this.bossSpawnedForWave !== this.wave &&
+          this.waveZombiesSpawned >= bossThreshold
+        ) {
+          this.bossSpawnedForWave = this.wave;
+          this.spawnZombie('boss');
+          this.waveZombiesSpawned += 1;
+          this.showBanner('Warning: Rail Goliath Ahead on the Track', 3.4);
+        } else {
+          this.spawnZombie(this.pickZombieKind());
+          this.waveZombiesSpawned += 1;
+        }
       }
     }
   }
@@ -1112,37 +1447,37 @@ export class IronLineEngine {
       }
     }
 
-    const waveScale = 1 + (this.wave - 1) * 0.16;
+    const waveScale = 1 + (this.wave - 1) * 0.14;
     let radius = 14;
     let hp = Math.round(38 * waveScale);
-    let speed = 64 + Math.random() * 18 + this.wave * 2;
-    let damage = 8 + Math.floor(this.wave * 1.2);
-    let coinValue = 6;
+    let speed = 58 + Math.random() * 14 + this.wave * 1.2;
+    let damage = 8 + Math.floor(this.wave * 1.1);
+    let coinValue = 3;
 
     if (kind === 'runner') {
       radius = 12;
       hp = Math.round(28 * waveScale);
-      speed = 132 + Math.random() * 24 + this.wave * 3;
-      damage = 7 + Math.floor(this.wave * 1.1);
-      coinValue = 9;
+      speed = 114 + Math.random() * 20 + this.wave * 1.8;
+      damage = 7 + Math.floor(this.wave * 1.0);
+      coinValue = 5;
     } else if (kind === 'spitter') {
       radius = 15;
       hp = Math.round(46 * waveScale);
-      speed = 68 + this.wave * 1.5;
-      damage = 11 + Math.floor(this.wave * 1.5);
-      coinValue = 15;
+      speed = 62 + this.wave * 1.1;
+      damage = 11 + Math.floor(this.wave * 1.4);
+      coinValue = 8;
     } else if (kind === 'brute') {
       radius = 22;
       hp = Math.round(165 * waveScale);
-      speed = 48 + this.wave * 1.5;
-      damage = 20 + Math.floor(this.wave * 2.4);
-      coinValue = 32;
+      speed = 44 + this.wave * 1.0;
+      damage = 20 + Math.floor(this.wave * 2.2);
+      coinValue = 16;
     } else if (kind === 'boss') {
       radius = 34;
       hp = Math.round(780 * waveScale);
-      speed = 56 + this.wave * 1.6;
-      damage = 30 + Math.floor(this.wave * 3);
-      coinValue = 130;
+      speed = 52 + this.wave * 1.2;
+      damage = 30 + Math.floor(this.wave * 2.8);
+      coinValue = 65;
     }
 
     this.zombies.push({
@@ -1466,16 +1801,15 @@ export class IronLineEngine {
       z.attackCooldown = Math.max(0, z.attackCooldown - dt);
       z.spitCooldown = Math.max(0, z.spitCooldown - dt);
 
-      // Cull zombies hopelessly far away (unless Boss, which teleports ahead!)
+      // Relocate zombies that fall far off-screen so every zombie in the wave can be hunted down
       const distFromCam = Math.hypot(z.x - this.cameraX, z.y);
-      if (distFromCam > this.viewportW * 1.45) {
-        if (z.kind === 'boss') {
-          z.x = this.cameraX + this.viewportW * 0.6;
-          z.y = 0;
-        } else {
-          this.zombies.splice(i, 1);
-          continue;
-        }
+      if (distFromCam > this.viewportW * 1.25) {
+        const aheadSign = this.trainVx < -20 ? -1 : 1;
+        z.x = this.cameraX + aheadSign * (this.viewportW * 0.58 + 30 + Math.random() * 60);
+        z.y =
+          z.kind === 'boss'
+            ? (Math.random() - 0.5) * 40
+            : (Math.random() - 0.5) * this.viewportH * 0.85;
       }
 
       // Target nearest point on the E2 locomotive hull
@@ -1802,15 +2136,48 @@ export class IronLineEngine {
     }
   }
 
+  private getInteractPromptLabel(): string {
+    const loc = LOCATIONS[this.currentLocationId];
+    if (loc.kind === 'warehouse') {
+      const stocked = isWarehouseStocked(loc.id, this.warehouses, this.wave);
+      if (!stocked) return 'Warehouse Raided (E)';
+      if (!this.crew.pillagerAboard) return 'Inspect Warehouse (E)';
+      return 'Raid Warehouse (E)';
+    }
+    if (loc.npcId === 'survivor') {
+      return this.crew.survivorAboard
+        ? 'Talk to Survivor (E)'
+        : 'Meet Survivor (E)';
+    }
+    if (loc.npcId === 'pillager') {
+      return this.crew.pillagerAboard
+        ? 'Talk to Pillager (E)'
+        : 'Meet Pillager (E)';
+    }
+    if (loc.npcId === 'mechanic') {
+      return 'Talk to Mechanic (E)';
+    }
+    return 'Interact (E)';
+  }
+
   public getHudSnapshot(): HudSnapshot {
     const activeWState = this.weapons[this.activeWeapon];
     const stats = getWeaponStats(this.activeWeapon, activeWState.level);
-    const sIdx = this.getSectorIndex();
     const boss = this.zombies.find((z) => z.kind === 'boss');
+    const loc = LOCATIONS[this.currentLocationId];
+    const waveZombiesRemaining =
+      this.wavePhase === 'COOLDOWN'
+        ? 0
+        : Math.max(0, this.waveTotalZombies - this.waveKills);
 
     const clonedWeapons = {} as Record<WeaponId, PlayerWeaponState>;
     for (const id of WEAPON_ORDER) {
       clonedWeapons[id] = { ...this.weapons[id] };
+    }
+
+    const clonedWarehouses = {} as Record<LocationId, WarehouseStatus>;
+    for (const id of LOCATION_ORDER) {
+      clonedWarehouses[id] = { ...this.warehouses[id] };
     }
 
     return {
@@ -1820,9 +2187,20 @@ export class IronLineEngine {
       score: this.score,
       kills: this.kills,
       distanceMeters: Math.floor(this.maxDistanceX / 16),
-      sectorIndex: sIdx + 1,
-      sectorName: SECTORS[sIdx % SECTORS.length].name,
       wave: this.wave,
+      wavePhase: this.wavePhase,
+      waveTotalZombies: this.waveTotalZombies,
+      waveZombiesRemaining,
+      waveCooldownSeconds: Math.ceil(this.waveCooldownTimer),
+      currentLocationId: this.currentLocationId,
+      currentLocationName: loc.name,
+      crew: { ...this.crew },
+      warehouses: clonedWarehouses,
+      visitedLocations: [...this.visitedLocations],
+      canInteractNow: this.wavePhase === 'COOLDOWN',
+      interactPromptLabel: this.getInteractPromptLabel(),
+      mechanicTuneUsedWave: this.mechanicTuneUsedWave,
+      lastRaidSummary: this.lastRaidSummary ? { ...this.lastRaidSummary } : null,
       speedKmh: Math.round((this.trainVx / 240) * 64),
       throttle: this.throttle,
       steamCharge: Math.floor(this.steamCharge),

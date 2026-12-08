@@ -17,9 +17,17 @@ import {
 } from './components/LoadingScreen';
 import { TitleScreen } from './components/TitleScreen';
 import { WorkshopModal } from './components/WorkshopModal';
+import { WorldMapModal } from './components/WorldMapModal';
+import { LocationInteractModal } from './components/LocationInteractModal';
 import { soundEngine } from './game/audio';
 import type { IronLineEngine } from './game/engine';
-import type { GameState, HudSnapshot, TrainUpgradeId, WeaponId } from './game/types';
+import type {
+  GameState,
+  HudSnapshot,
+  LocationId,
+  TrainUpgradeId,
+  WeaponId,
+} from './game/types';
 
 interface CrashDetails {
   title: string;
@@ -319,6 +327,42 @@ function IronLineGame({
     engineRef.current?.triggerSteamBlast();
   }, []);
 
+  const handleSkipCooldown = useCallback(() => {
+    engineRef.current?.skipWaveCooldown();
+  }, []);
+
+  const handleOpenMap = useCallback(() => {
+    engineRef.current?.openMap();
+  }, []);
+
+  const handleOpenInteract = useCallback(() => {
+    engineRef.current?.openInteract();
+  }, []);
+
+  const handleTravel = useCallback((targetId: LocationId) => {
+    engineRef.current?.travelToLocation(targetId);
+  }, []);
+
+  const handleRecruitSurvivor = useCallback(() => {
+    engineRef.current?.recruitSurvivor();
+  }, []);
+
+  const handleRecruitPillager = useCallback(() => {
+    engineRef.current?.recruitPillager();
+  }, []);
+
+  const handleRaidWarehouse = useCallback(() => {
+    engineRef.current?.raidCurrentWarehouse();
+  }, []);
+
+  const handleMechanicRepair = useCallback(() => {
+    engineRef.current?.useMechanicDiscountRepair();
+  }, []);
+
+  const handleMechanicSteamTune = useCallback(() => {
+    engineRef.current?.useMechanicSteamTune();
+  }, []);
+
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#161514]">
       <canvas
@@ -343,9 +387,12 @@ function IronLineGame({
           muted={muted}
           onToggleMute={handleToggleMute}
           onOpenWorkshop={handleOpenWorkshop}
+          onOpenMap={handleOpenMap}
+          onOpenInteract={handleOpenInteract}
           onTogglePause={handleTogglePause}
           onSelectWeapon={handleSelectWeapon}
           onTriggerSteam={handleTriggerSteam}
+          onSkipCooldown={handleSkipCooldown}
         />
       )}
 
@@ -357,6 +404,29 @@ function IronLineGame({
           onBuyOrUpgradeWeapon={handleBuyOrUpgradeWeapon}
           onBuyTrainUpgrade={handleBuyTrainUpgrade}
           onRepairTrain={handleRepairTrain}
+        />
+      )}
+
+      {gameState === 'MAP' && (
+        <WorldMapModal
+          hud={hud}
+          onClose={handleCloseWorkshop}
+          onTravel={handleTravel}
+          onInteractHere={handleOpenInteract}
+        />
+      )}
+
+      {gameState === 'INTERACT' && (
+        <LocationInteractModal
+          hud={hud}
+          onClose={handleCloseWorkshop}
+          onRecruitSurvivor={handleRecruitSurvivor}
+          onRecruitPillager={handleRecruitPillager}
+          onRaidWarehouse={handleRaidWarehouse}
+          onMechanicRepair={handleMechanicRepair}
+          onMechanicSteamTune={handleMechanicSteamTune}
+          onOpenMap={handleOpenMap}
+          onOpenWorkshop={handleOpenWorkshop}
         />
       )}
 

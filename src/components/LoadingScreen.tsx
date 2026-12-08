@@ -201,7 +201,7 @@ export function LoadingScreen({ onLoaded }: LoadingScreenProps) {
             throw new Error('Weapon or train upgrade definitions are empty.');
           }
           return {
-            detail: `${weaponCount} weapons, ${upgradeCount} train armaments, ${mod.SECTORS.length} sectors`,
+            detail: `${weaponCount} weapons, ${upgradeCount} train armaments, ${mod.WAVE_COOLDOWN_SECONDS}s wave cooldown`,
             value: mod,
           };
         });
@@ -261,7 +261,7 @@ export function LoadingScreen({ onLoaded }: LoadingScreenProps) {
             throw new Error('Engine failed to produce initial HUD state snapshot.');
           }
           return {
-            detail: `Engine verified (${snap.sectorName}, ${snap.maxHp} base HP)`,
+            detail: `Engine verified (Wave ${snap.wave}, ${snap.waveTotalZombies} zombies, ${snap.maxHp} base HP)`,
             value: mod.IronLineEngine,
           };
         });

@@ -72,9 +72,9 @@ export function TitleScreen({
 
           <p className="mt-5 text-base leading-relaxed text-[#CFC6B8]">
             Command a weathered E2 tank locomotive across the ruined iron tracks.
-            Gun down oncoming zombie hordes for brass coins, upgrade from your
-            starting service pistol to heavy ordnance, and bolt spiked ram plows,
-            boiler armor, and automated turrets directly onto your engine.
+            Hold off zombie waves, recruit wasteland NPCs during intermissions to
+            unlock the railway map and raid supply warehouses for brass coins,
+            and bolt heavy weapons and armor directly onto your engine.
           </p>
 
           {/* Primary CTA */}
@@ -121,15 +121,15 @@ export function TitleScreen({
                 </dd>
               </div>
               <div className="flex items-baseline justify-between gap-3">
-                <dt className="text-[#AEA496]">Workshop</dt>
+                <dt className="text-[#AEA496]">Map / Interact</dt>
                 <dd className="font-mono text-xs font-semibold text-[#F2EDE4]">
-                  B or Tab
+                  M / E
                 </dd>
               </div>
               <div className="flex items-baseline justify-between gap-3">
-                <dt className="text-[#AEA496]">Switch Weapon</dt>
+                <dt className="text-[#AEA496]">Workshop / Weapons</dt>
                 <dd className="font-mono text-xs font-semibold text-[#F2EDE4]">
-                  Keys 1 – 5
+                  B / Keys 1 – 5
                 </dd>
               </div>
               <div className="flex items-baseline justify-between gap-3">

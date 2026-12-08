@@ -1,6 +1,9 @@
 import type {
+  LocationId,
+  MapLocationDefinition,
   TrainUpgradeDefinition,
   TrainUpgradeId,
+  WarehouseStatus,
   WeaponDefinition,
   WeaponId,
 } from './types';
@@ -210,13 +213,153 @@ export const TRAIN_UPGRADES: Record<TrainUpgradeId, TrainUpgradeDefinition> = {
   },
 };
 
-export const SECTORS = [
-  { name: 'Ashen Yard', groundTint: '#2E2B27', dustTint: '#3A3530' },
-  { name: 'Rust Crossing', groundTint: '#312A25', dustTint: '#41352C' },
-  { name: 'Dead Pine Gorge', groundTint: '#262B27', dustTint: '#313832' },
-  { name: 'Blight Viaduct', groundTint: '#2B282C', dustTint: '#383339' },
-  { name: 'Iron Terminus', groundTint: '#2D2523', dustTint: '#3F312D' },
+export const WAVE_COOLDOWN_SECONDS = 60;
+
+export function getWaveZombieCount(wave: number): number {
+  return 10 + Math.max(0, wave - 1) * 4;
+}
+
+export const LOCATION_ORDER: LocationId[] = [
+  'ashford_siding',
+  'rustbelt_switchyard',
+  'ironworks_warehouse',
+  'foundry_warehouse',
+  'blackwater_warehouse',
+  'signalman_outpost',
 ];
+
+export const LOCATIONS: Record<LocationId, MapLocationDefinition> = {
+  ashford_siding: {
+    id: 'ashford_siding',
+    name: 'Ashford Siding',
+    subtitle: 'Starting Railhead',
+    kind: 'outpost',
+    mapX: 15,
+    mapY: 56,
+    connections: ['rustbelt_switchyard', 'signalman_outpost'],
+    groundTint: '#2E2B27',
+    dustTint: '#3A3530',
+    description:
+      'A weathered brick signal siding at the edge of the ash plains. A stranded rail surveyor signals from the timber platform.',
+    npcId: 'survivor',
+    npcName: 'Eli Vance',
+    npcRole: 'Survivor · Rail Navigator',
+  },
+  rustbelt_switchyard: {
+    id: 'rustbelt_switchyard',
+    name: 'Rustbelt Switchyard',
+    subtitle: 'Scavenger Junction',
+    kind: 'outpost',
+    mapX: 38,
+    mapY: 25,
+    connections: ['ashford_siding', 'ironworks_warehouse', 'signalman_outpost'],
+    groundTint: '#312A24',
+    dustTint: '#41352C',
+    description:
+      'A maze of derailed boxcars and junction levers. A seasoned lockbreaker camps by an oil-drum fire watching the freight lines.',
+    npcId: 'pillager',
+    npcName: 'Krag Rusk',
+    npcRole: 'Pillager · Warehouse Raider',
+  },
+  ironworks_warehouse: {
+    id: 'ironworks_warehouse',
+    name: 'Ironworks Freight Depot',
+    subtitle: 'Tier 1 Warehouse',
+    kind: 'warehouse',
+    mapX: 65,
+    mapY: 20,
+    connections: ['rustbelt_switchyard', 'foundry_warehouse'],
+    groundTint: '#2A2C2A',
+    dustTint: '#363A36',
+    description:
+      'Padlocked corrugated freight bays stacked with pre-collapse brass fittings, copper wire, and company payroll strongboxes.',
+    warehouseTier: 1,
+    warehouseLootMin: 150,
+    warehouseLootMax: 200,
+    warehouseRestockWaves: 2,
+  },
+  foundry_warehouse: {
+    id: 'foundry_warehouse',
+    name: 'Old Foundry Cold-Storage',
+    subtitle: 'Tier 2 Warehouse',
+    kind: 'warehouse',
+    mapX: 84,
+    mapY: 46,
+    connections: ['ironworks_warehouse', 'blackwater_warehouse', 'signalman_outpost'],
+    groundTint: '#2F2724',
+    dustTint: '#3F332E',
+    description:
+      'Reinforced foundry storage vaults along the eastern spur. Heavy shutter gates guard valuable industrial bullion and rail parts.',
+    warehouseTier: 2,
+    warehouseLootMin: 245,
+    warehouseLootMax: 320,
+    warehouseRestockWaves: 2,
+  },
+  blackwater_warehouse: {
+    id: 'blackwater_warehouse',
+    name: 'Blackwater Munitions Vault',
+    subtitle: 'Tier 3 Warehouse',
+    kind: 'warehouse',
+    mapX: 73,
+    mapY: 79,
+    connections: ['foundry_warehouse', 'signalman_outpost'],
+    groundTint: '#26292D',
+    dustTint: '#33383E',
+    description:
+      'An armored military railhead bunker built to store war-chest reserves and ordnance crates. Highest coin haul on the line.',
+    warehouseTier: 3,
+    warehouseLootMin: 380,
+    warehouseLootMax: 475,
+    warehouseRestockWaves: 3,
+  },
+  signalman_outpost: {
+    id: 'signalman_outpost',
+    name: "Signalman's Shed",
+    subtitle: 'Field Repair Depot',
+    kind: 'outpost',
+    mapX: 41,
+    mapY: 76,
+    connections: [
+      'ashford_siding',
+      'rustbelt_switchyard',
+      'foundry_warehouse',
+      'blackwater_warehouse',
+    ],
+    groundTint: '#292B28',
+    dustTint: '#353933',
+    description:
+      'A stone locomotive shed with an overhead hoist and pressurized boiler valves. A veteran railway mechanic maintains the line.',
+    npcId: 'mechanic',
+    npcName: 'Hilda Greaves',
+    npcRole: 'Mechanic · Field Repairs',
+  },
+};
+
+export function isWarehouseStocked(
+  locId: LocationId,
+  warehouses: Record<LocationId, WarehouseStatus>,
+  currentWave: number
+): boolean {
+  const def = LOCATIONS[locId];
+  if (def.kind !== 'warehouse') return false;
+  const status = warehouses[locId];
+  if (!status || status.raidedAtWave === null) return true;
+  const restockAfter = def.warehouseRestockWaves ?? 2;
+  return currentWave - status.raidedAtWave >= restockAfter;
+}
+
+export function getWarehouseRestockRemaining(
+  locId: LocationId,
+  warehouses: Record<LocationId, WarehouseStatus>,
+  currentWave: number
+): number {
+  const def = LOCATIONS[locId];
+  if (def.kind !== 'warehouse') return 0;
+  const status = warehouses[locId];
+  if (!status || status.raidedAtWave === null) return 0;
+  const restockAfter = def.warehouseRestockWaves ?? 2;
+  return Math.max(0, restockAfter - (currentWave - status.raidedAtWave));
+}
 
 export function getWeaponStats(id: WeaponId, level: number) {
   const def = WEAPONS[id];
