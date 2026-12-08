@@ -1,0 +1,1575 @@
+import { SECTORS } from './catalog';
+import type { TrainUpgradesState, WeaponId, ZombieKind } from './types';
+
+export interface RenderTrain {
+  x: number;
+  y: number;
+  vx: number;
+  maxSpeed: number;
+  wheelPhase: number;
+  aimAngle: number;
+  recoil: number;
+  muzzleFlash: number;
+  activeWeapon: WeaponId;
+  upgrades: TrainUpgradesState;
+  hitFlash: number;
+  portTurretAngle: number;
+  starboardTurretAngle: number;
+  flakAngle: number;
+  portFlash: number;
+  starboardFlash: number;
+  flakFlash: number;
+  steamBlastTimer: number;
+  steamBlastRadius: number;
+}
+
+export interface RenderZombie {
+  id: number;
+  kind: ZombieKind;
+  x: number;
+  y: number;
+  radius: number;
+  angle: number;
+  hp: number;
+  maxHp: number;
+  walkPhase: number;
+  hitFlash: number;
+  attackSwing: number;
+}
+
+export interface RenderProjectile {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  fromEnemy: boolean;
+  color: string;
+  radius: number;
+  isExplosive: boolean;
+  isPiercing: boolean;
+  isFlak: boolean;
+  life: number;
+}
+
+export interface RenderCoin {
+  x: number;
+  y: number;
+  value: number;
+  bobPhase: number;
+  age: number;
+}
+
+export interface RenderObstacle {
+  id: number;
+  kind: 'barricade' | 'crate';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  hp: number;
+  maxHp: number;
+  hitFlash: number;
+}
+
+export interface RenderParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  endSize: number;
+  color: string;
+  alpha: number;
+  life: number;
+  maxLife: number;
+  kind: 'smoke' | 'spark' | 'blood' | 'debris' | 'ring' | 'shell' | 'steam';
+  rot: number;
+  vrot: number;
+}
+
+export interface RenderFloatingText {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  life: number;
+  maxLife: number;
+  scale: number;
+}
+
+export interface RenderDecal {
+  x: number;
+  y: number;
+  radius: number;
+  kind: 'ichor' | 'scorch';
+  alpha: number;
+  seed: number;
+}
+
+export interface RenderState {
+  width: number;
+  height: number;
+  cameraX: number;
+  cameraY: number;
+  shakeX: number;
+  shakeY: number;
+  sectorIndex: number;
+  time: number;
+  train: RenderTrain;
+  zombies: RenderZombie[];
+  projectiles: RenderProjectile[];
+  coins: RenderCoin[];
+  obstacles: RenderObstacle[];
+  particles: RenderParticle[];
+  decals: RenderDecal[];
+  floatingTexts: RenderFloatingText[];
+  mouseScreenX: number;
+  mouseScreenY: number;
+  reloading: boolean;
+  reloadProgress: number;
+  showReticle: boolean;
+}
+
+// Deterministic pseudo-random helper for persistent wasteland props
+function hash2d(n: number): number {
+  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+  return x - Math.floor(x);
+}
+
+export function renderGameScene(
+  ctx: CanvasRenderingContext2D,
+  state: RenderState
+) {
+  const { width, height } = state;
+  const sector = SECTORS[state.sectorIndex % SECTORS.length];
+
+  ctx.save();
+  // Base wasteland earth
+  ctx.fillStyle = sector.groundTint;
+  ctx.fillRect(0, 0, width, height);
+
+  // Translate to world coordinates (track centerline is y = 0)
+  const offsetX = width * 0.5 - state.cameraX + state.shakeX;
+  const offsetY = height * 0.5 - state.cameraY + state.shakeY;
+  ctx.translate(offsetX, offsetY);
+
+  const viewLeft = state.cameraX - width * 0.65;
+  const viewRight = state.cameraX + width * 0.65;
+  const viewTop = state.cameraY - height * 0.65;
+  const viewBottom = state.cameraY + height * 0.65;
+
+  drawWastelandGround(ctx, viewLeft, viewRight, viewTop, viewBottom, sector.dustTint);
+  drawRailwayTrack(ctx, viewLeft, viewRight);
+  drawDecals(ctx, state.decals, viewLeft, viewRight);
+  drawWastelandProps(ctx, viewLeft, viewRight);
+  drawObstacles(ctx, state.obstacles);
+  drawCoins(ctx, state.coins, state.time);
+  drawZombies(ctx, state.zombies);
+  drawE2Locomotive(ctx, state.train, state.time);
+  drawProjectiles(ctx, state.projectiles);
+  drawParticles(ctx, state.particles);
+  drawFloatingTexts(ctx, state.floatingTexts);
+
+  ctx.restore();
+
+  // Subtle atmospheric wasteland dusk vignette around viewport edges
+  const grad = ctx.createRadialGradient(
+    width * 0.5,
+    height * 0.5,
+    Math.min(width, height) * 0.34,
+    width * 0.5,
+    height * 0.5,
+    Math.max(width, height) * 0.72
+  );
+  grad.addColorStop(0, 'rgba(15, 13, 12, 0)');
+  grad.addColorStop(1, 'rgba(12, 10, 9, 0.46)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, width, height);
+
+  if (state.showReticle) {
+    drawCrosshair(
+      ctx,
+      state.mouseScreenX,
+      state.mouseScreenY,
+      state.reloading,
+      state.reloadProgress,
+      state.train.recoil
+    );
+  }
+}
+
+function drawWastelandGround(
+  ctx: CanvasRenderingContext2D,
+  viewLeft: number,
+  viewRight: number,
+  viewTop: number,
+  viewBottom: number,
+  dustTint: string
+) {
+  const tile = 220;
+  const startCol = Math.floor(viewLeft / tile) - 1;
+  const endCol = Math.ceil(viewRight / tile) + 1;
+  const startRow = Math.floor(viewTop / tile) - 1;
+  const endRow = Math.ceil(viewBottom / tile) + 1;
+
+  for (let col = startCol; col <= endCol; col++) {
+    for (let row = startRow; row <= endRow; row++) {
+      const seed = col * 73 + row * 197;
+      const r1 = hash2d(seed);
+      const r2 = hash2d(seed + 19);
+      const px = col * tile + r1 * tile;
+      const py = row * tile + r2 * tile;
+
+      // Cracked ash / dusty patch
+      ctx.fillStyle = dustTint;
+      ctx.globalAlpha = 0.25 + hash2d(seed + 5) * 0.2;
+      ctx.beginPath();
+      ctx.ellipse(
+        px,
+        py,
+        36 + r1 * 55,
+        24 + r2 * 35,
+        r1 * Math.PI,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      // Scattered pebbles
+      ctx.fillStyle = '#1B1917';
+      ctx.globalAlpha = 0.32;
+      for (let p = 0; p < 3; p++) {
+        const rx = px + (hash2d(seed + p * 11) - 0.5) * 140;
+        const ry = py + (hash2d(seed + p * 23) - 0.5) * 140;
+        ctx.fillRect(rx, ry, 3 + (p % 2) * 2, 2 + (p % 2));
+      }
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawRailwayTrack(
+  ctx: CanvasRenderingContext2D,
+  viewLeft: number,
+  viewRight: number
+) {
+  const span = viewRight - viewLeft;
+
+  // Raised gravel ballast embankment
+  ctx.fillStyle = '#22201E';
+  ctx.fillRect(viewLeft, -66, span, 132);
+
+  // Inner crushed ballast bed
+  ctx.fillStyle = '#312E2A';
+  ctx.fillRect(viewLeft, -54, span, 108);
+
+  // Subtle shoulder lines
+  ctx.fillStyle = 'rgba(255, 240, 220, 0.04)';
+  ctx.fillRect(viewLeft, -54, span, 3);
+  ctx.fillRect(viewLeft, 51, span, 3);
+
+  // Ballast gravel speckles
+  const gravelStep = 40;
+  const gStart = Math.floor(viewLeft / gravelStep) * gravelStep;
+  ctx.fillStyle = 'rgba(18, 16, 14, 0.45)';
+  for (let gx = gStart; gx < viewRight; gx += gravelStep) {
+    const h = hash2d(gx * 0.13);
+    ctx.fillRect(gx + h * 18, -48 + h * 92, 5, 3);
+    ctx.fillRect(gx + (1 - h) * 24, -44 + hash2d(gx * 0.29) * 86, 4, 2);
+  }
+
+  // Wooden railway sleepers (ties)
+  const tieSpacing = 28;
+  const firstTie = Math.floor(viewLeft / tieSpacing) * tieSpacing;
+  for (let x = firstTie; x < viewRight; x += tieSpacing) {
+    const jitter = (hash2d(x * 0.07) - 0.5) * 2.2;
+    ctx.fillStyle = '#1E1813';
+    ctx.fillRect(x - 4, -43 + jitter, 11, 86);
+    ctx.fillStyle = '#3B2F25';
+    ctx.fillRect(x - 3, -42 + jitter, 9, 84);
+    // Iron chair plates holding rails
+    ctx.fillStyle = '#262321';
+    ctx.fillRect(x - 4, -33, 11, 9);
+    ctx.fillRect(x - 4, 24, 11, 9);
+  }
+
+  // Twin heavy steel rails (top & bottom)
+  const railYs = [-29, 29];
+  for (const ry of railYs) {
+    // Rail shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+    ctx.fillRect(viewLeft, ry + 2, span, 5);
+    // Oxidized steel rail web
+    ctx.fillStyle = '#5C4A3D';
+    ctx.fillRect(viewLeft, ry - 3, span, 6);
+    // Polished steel running head
+    ctx.fillStyle = '#9BA2A6';
+    ctx.fillRect(viewLeft, ry - 1.5, span, 3);
+    // Bright metallic specular glint
+    ctx.fillStyle = 'rgba(255, 248, 235, 0.35)';
+    ctx.fillRect(viewLeft, ry - 1.5, span, 1);
+  }
+}
+
+function drawWastelandProps(
+  ctx: CanvasRenderingContext2D,
+  viewLeft: number,
+  viewRight: number
+) {
+  const chunkSize = 320;
+  const startChunk = Math.floor(viewLeft / chunkSize) - 1;
+  const endChunk = Math.ceil(viewRight / chunkSize) + 1;
+
+  for (let c = startChunk; c <= endChunk; c++) {
+    // Upper side & Lower side props
+    for (const side of [-1, 1]) {
+      const seed = c * 131 + side * 41;
+      const rType = hash2d(seed);
+      const px = c * chunkSize + hash2d(seed + 7) * (chunkSize - 80) + 40;
+      const py = side * (115 + hash2d(seed + 13) * 210);
+
+      if (rType < 0.24) {
+        // Ruined brick depot foundation wall
+        drawRuinedWall(ctx, px, py, seed);
+      } else if (rType < 0.52) {
+        // Scorched dead pine / tree stump
+        drawDeadTree(ctx, px, py, seed);
+      } else if (rType < 0.72) {
+        // Blast crater
+        drawCrater(ctx, px, py, 24 + hash2d(seed + 29) * 28);
+      } else if (rType < 0.88) {
+        // Rusted derelict wagon / scrap hulk
+        drawScrapHulk(ctx, px, py, seed);
+      } else {
+        // Old railway semaphore signal post near track
+        drawSignalPost(ctx, px, side * 84, side);
+      }
+    }
+  }
+}
+
+function drawRuinedWall(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  seed: number
+) {
+  const w = 64 + hash2d(seed + 3) * 56;
+  const h = 42 + hash2d(seed + 9) * 32;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate((hash2d(seed + 17) - 0.5) * 0.22);
+
+  // Floor concrete slab
+  ctx.fillStyle = 'rgba(20, 18, 16, 0.55)';
+  ctx.fillRect(-w * 0.5 + 4, -h * 0.5 + 4, w, h);
+  ctx.fillStyle = '#383430';
+  ctx.fillRect(-w * 0.5, -h * 0.5, w, h);
+
+  // Broken masonry walls
+  ctx.strokeStyle = '#5B463B';
+  ctx.lineWidth = 7;
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.5, h * 0.3);
+  ctx.lineTo(-w * 0.5, -h * 0.5);
+  ctx.lineTo(w * 0.45, -h * 0.5);
+  ctx.lineTo(w * 0.45, h * 0.15);
+  ctx.stroke();
+
+  // Rubble chunks
+  ctx.fillStyle = '#4A3C35';
+  ctx.fillRect(-w * 0.2, -h * 0.1, 10, 8);
+  ctx.fillRect(w * 0.12, h * 0.18, 12, 7);
+  ctx.restore();
+}
+
+function drawDeadTree(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  seed: number
+) {
+  const radius = 14 + hash2d(seed + 4) * 14;
+  ctx.save();
+  ctx.translate(x, y);
+
+  // Shadow
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+  ctx.beginPath();
+  ctx.arc(5, 6, radius * 0.9, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Skeletal dark branches radiating from trunk
+  ctx.strokeStyle = '#241F1B';
+  ctx.lineWidth = 3;
+  const branches = 5 + Math.floor(hash2d(seed + 8) * 3);
+  for (let i = 0; i < branches; i++) {
+    const a = (i / branches) * Math.PI * 2 + hash2d(seed + i * 5) * 0.5;
+    const len = radius * (0.75 + hash2d(seed + i * 9) * 0.55);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos(a) * len, Math.sin(a) * len);
+    ctx.stroke();
+  }
+
+  // Charred trunk core
+  ctx.fillStyle = '#3C3128';
+  ctx.beginPath();
+  ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawCrater(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number
+) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(18, 16, 14, 0.55)';
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(92, 82, 72, 0.32)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.94, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = 'rgba(12, 10, 9, 0.6)';
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.52, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawScrapHulk(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  seed: number
+) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate((hash2d(seed + 11) - 0.5) * 0.65);
+
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+  ctx.fillRect(-30, -13, 66, 32);
+
+  // Rusted boxcar / truck chassis
+  ctx.fillStyle = '#533B30';
+  ctx.fillRect(-32, -16, 64, 30);
+  ctx.fillStyle = '#3D2C24';
+  ctx.fillRect(-26, -12, 52, 22);
+  ctx.strokeStyle = '#6E4C3C';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(-32, -16, 64, 30);
+
+  // Roof ribs
+  ctx.fillStyle = 'rgba(20, 15, 12, 0.45)';
+  for (let rx = -22; rx <= 22; rx += 11) {
+    ctx.fillRect(rx, -15, 2, 28);
+  }
+  ctx.restore();
+}
+
+function drawSignalPost(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  side: number
+) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
+  ctx.fillRect(-3, -3, 18, 8);
+  ctx.fillStyle = '#4B4845';
+  ctx.fillRect(-5, -5, 10, 10);
+  ctx.fillStyle = '#8F3A32';
+  ctx.fillRect(-2, side > 0 ? -18 : 2, 4, 16);
+  // Dim amber signal lamp
+  ctx.fillStyle = '#D98626';
+  ctx.beginPath();
+  ctx.arc(0, 0, 3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawDecals(
+  ctx: CanvasRenderingContext2D,
+  decals: RenderDecal[],
+  viewLeft: number,
+  viewRight: number
+) {
+  for (const d of decals) {
+    if (d.x < viewLeft - 60 || d.x > viewRight + 60) continue;
+    ctx.save();
+    ctx.globalAlpha = d.alpha;
+    if (d.kind === 'ichor') {
+      ctx.fillStyle = '#323E29';
+      ctx.beginPath();
+      ctx.ellipse(
+        d.x,
+        d.y,
+        d.radius,
+        d.radius * 0.72,
+        d.seed * Math.PI,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+    } else {
+      ctx.fillStyle = '#12100E';
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, d.radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
+function drawObstacles(
+  ctx: CanvasRenderingContext2D,
+  obstacles: RenderObstacle[]
+) {
+  for (const obs of obstacles) {
+    ctx.save();
+    ctx.translate(obs.x, obs.y);
+
+    // Shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(-obs.width / 2 + 4, -obs.height / 2 + 5, obs.width, obs.height);
+
+    if (obs.kind === 'barricade') {
+      // Heavy timber & barbed scrap barricade spanning the track
+      ctx.fillStyle = obs.hitFlash > 0 ? '#D99E66' : '#4E3A2B';
+      ctx.fillRect(-obs.width / 2, -obs.height / 2, obs.width, obs.height);
+
+      // Diagonal hazard steel braces
+      ctx.strokeStyle = '#7C583C';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(-obs.width / 2 + 2, -obs.height / 2 + 2, obs.width - 4, obs.height - 4);
+
+      ctx.strokeStyle = '#B87C2E';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(-obs.width / 2 + 4, -obs.height / 2 + 6);
+      ctx.lineTo(obs.width / 2 - 4, obs.height / 2 - 6);
+      ctx.moveTo(obs.width / 2 - 4, -obs.height / 2 + 6);
+      ctx.lineTo(-obs.width / 2 + 4, obs.height / 2 - 6);
+      ctx.stroke();
+
+      // Metal spikes facing incoming train
+      ctx.fillStyle = '#8F969C';
+      for (let sy = -obs.height / 2 + 8; sy <= obs.height / 2 - 8; sy += 14) {
+        ctx.beginPath();
+        ctx.moveTo(-obs.width / 2, sy - 4);
+        ctx.lineTo(-obs.width / 2 - 9, sy);
+        ctx.lineTo(-obs.width / 2, sy + 4);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else {
+      // Wasteland Supply Crate (shoot for bonus coins + minor hull salvage)
+      ctx.fillStyle = obs.hitFlash > 0 ? '#FFE29E' : '#73532B';
+      ctx.fillRect(-obs.width / 2, -obs.height / 2, obs.width, obs.height);
+      ctx.strokeStyle = '#E89020';
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(-obs.width / 2 + 1, -obs.height / 2 + 1, obs.width - 2, obs.height - 2);
+
+      // Cross emblem
+      ctx.fillStyle = '#F2C14E';
+      ctx.fillRect(-6, -2, 12, 4);
+      ctx.fillRect(-2, -6, 4, 12);
+    }
+
+    // Health bar if damaged
+    if (obs.hp < obs.maxHp) {
+      const ratio = Math.max(0, obs.hp / obs.maxHp);
+      ctx.fillStyle = 'rgba(0,0,0,0.7)';
+      ctx.fillRect(-22, -obs.height / 2 - 11, 44, 5);
+      ctx.fillStyle = obs.kind === 'crate' ? '#F2C14E' : '#E05A3A';
+      ctx.fillRect(-21, -obs.height / 2 - 10, 42 * ratio, 3);
+    }
+
+    ctx.restore();
+  }
+}
+
+function drawCoins(
+  ctx: CanvasRenderingContext2D,
+  coins: RenderCoin[],
+  time: number
+) {
+  for (const c of coins) {
+    const pulse = 1 + Math.sin(time * 8 + c.bobPhase) * 0.12;
+    const r = (c.value >= 15 ? 7.5 : 5.8) * pulse;
+    ctx.save();
+    ctx.translate(c.x, c.y);
+
+    // Subtle warm glow
+    ctx.fillStyle = 'rgba(242, 184, 48, 0.24)';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Brass coin body
+    ctx.fillStyle = '#D6891B';
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Bright inner rim
+    ctx.fillStyle = '#F7C95C';
+    ctx.beginPath();
+    ctx.arc(-0.7, -0.7, r * 0.72, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Specular notch
+    ctx.fillStyle = '#FFF3C4';
+    ctx.fillRect(-1.2, -r * 0.45, 2.4, r * 0.9);
+    ctx.restore();
+  }
+}
+
+function drawZombies(ctx: CanvasRenderingContext2D, zombies: RenderZombie[]) {
+  for (const z of zombies) {
+    ctx.save();
+    ctx.translate(z.x, z.y);
+    ctx.rotate(z.angle);
+
+    const wobble = Math.sin(z.walkPhase) * 2.5;
+    const armReach =
+      z.radius * 0.85 + Math.sin(z.walkPhase * 1.2) * 3 + z.attackSwing * 7;
+
+    // Ground shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+    ctx.beginPath();
+    ctx.ellipse(-2, 4, z.radius * 1.05, z.radius * 0.85, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    let skinColor = '#6E825E';
+    let clothColor = '#3E3935';
+    let eyeColor = '#E64B3C';
+
+    if (z.kind === 'runner') {
+      skinColor = '#8A6F68';
+      clothColor = '#4D2B28';
+      eyeColor = '#FF5533';
+    } else if (z.kind === 'spitter') {
+      skinColor = '#669454';
+      clothColor = '#2E402B';
+      eyeColor = '#B5FF4D';
+    } else if (z.kind === 'brute') {
+      skinColor = '#5E6E58';
+      clothColor = '#343638';
+      eyeColor = '#FF8C24';
+    } else if (z.kind === 'boss') {
+      skinColor = '#53624D';
+      clothColor = '#2C2624';
+      eyeColor = '#FF3824';
+    }
+
+    if (z.hitFlash > 0) {
+      skinColor = '#F3EAD8';
+      clothColor = '#D9CBB4';
+    }
+
+    // Outstretched zombie arms
+    ctx.strokeStyle = skinColor;
+    ctx.lineWidth = z.kind === 'boss' ? 9 : z.kind === 'brute' ? 6 : 4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(2, -z.radius * 0.65);
+    ctx.lineTo(armReach, -z.radius * 0.42 + wobble * 0.5);
+    ctx.moveTo(2, z.radius * 0.65);
+    ctx.lineTo(armReach, z.radius * 0.42 - wobble * 0.5);
+    ctx.stroke();
+
+    // Torso / Shoulders
+    ctx.fillStyle = clothColor;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, z.radius * 0.72, z.radius * 0.96, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Brute & Boss welded scrap shoulder armor
+    if (z.kind === 'brute' || z.kind === 'boss') {
+      ctx.fillStyle = z.hitFlash > 0 ? '#E8D9C0' : '#575B5E';
+      ctx.strokeStyle = '#232527';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(
+        -1,
+        -z.radius * 0.68,
+        z.radius * 0.42,
+        z.radius * 0.34,
+        0.3,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.ellipse(
+        -1,
+        z.radius * 0.68,
+        z.radius * 0.42,
+        z.radius * 0.34,
+        -0.3,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Spitter glowing acid sacs on back
+    if (z.kind === 'spitter') {
+      ctx.fillStyle = '#9BE83B';
+      ctx.beginPath();
+      ctx.arc(-z.radius * 0.32, -5, 5, 0, Math.PI * 2);
+      ctx.arc(-z.radius * 0.32, 5, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Head
+    ctx.fillStyle = skinColor;
+    ctx.beginPath();
+    ctx.arc(z.radius * 0.24, wobble * 0.25, z.radius * 0.52, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Glowing eyes
+    ctx.fillStyle = eyeColor;
+    const eyeX = z.radius * 0.55;
+    const eyeSpread = z.radius * 0.22;
+    ctx.beginPath();
+    ctx.arc(eyeX, -eyeSpread, z.kind === 'boss' ? 3.2 : 1.7, 0, Math.PI * 2);
+    ctx.arc(eyeX, eyeSpread, z.kind === 'boss' ? 3.2 : 1.7, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+
+    // Compact health bar only when damaged (non-boss; boss has top HUD bar too)
+    if (z.hp < z.maxHp) {
+      const barW = Math.max(24, z.radius * 2.1);
+      const ratio = Math.max(0, z.hp / z.maxHp);
+      ctx.fillStyle = 'rgba(12, 10, 9, 0.78)';
+      ctx.fillRect(z.x - barW / 2, z.y - z.radius - 11, barW, 4.5);
+      ctx.fillStyle = z.kind === 'boss' ? '#F25238' : '#D94B38';
+      ctx.fillRect(z.x - barW / 2 + 1, z.y - z.radius - 10, (barW - 2) * ratio, 2.5);
+    }
+  }
+}
+
+/**
+ * Draws a richly detailed top-down LB&SCR E2 Class 0-6-0T Tank Locomotive facing +X.
+ * Proportions: total length ~166px (-83 to +83), body width ~68px (-34 to +34).
+ */
+function drawE2Locomotive(
+  ctx: CanvasRenderingContext2D,
+  train: RenderTrain,
+  time: number
+) {
+  ctx.save();
+  ctx.translate(train.x, train.y);
+
+  // Expanding pressurized Steam Blast shockwave if active
+  if (train.steamBlastTimer > 0) {
+    const p = 1 - train.steamBlastTimer / 0.55;
+    const r = 40 + p * train.steamBlastRadius;
+    ctx.save();
+    ctx.strokeStyle = `rgba(235, 240, 238, ${(1 - p) * 0.75})`;
+    ctx.lineWidth = 14 * (1 - p) + 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = `rgba(232, 186, 120, ${(1 - p) * 0.14})`;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Twin warm headlamp light cones projecting down the track (+X)
+  ctx.save();
+  const beamLen = 330 + train.upgrades.steamBoiler * 22;
+  const beamGrad = ctx.createLinearGradient(74, 0, 74 + beamLen, 0);
+  beamGrad.addColorStop(0, 'rgba(255, 214, 130, 0.34)');
+  beamGrad.addColorStop(0.55, 'rgba(255, 196, 105, 0.11)');
+  beamGrad.addColorStop(1, 'rgba(255, 180, 90, 0)');
+  ctx.fillStyle = beamGrad;
+  ctx.beginPath();
+  ctx.moveTo(74, -15);
+  ctx.lineTo(74 + beamLen, -125);
+  ctx.lineTo(74 + beamLen, 125);
+  ctx.lineTo(74, 15);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // Locomotive grounded drop shadow
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+  roundRect(ctx, -84, -34, 174, 78, 8);
+  ctx.fill();
+
+  // Subtle oscillating 0-6-0 coupling rods peeking beneath side running boards
+  const rodOffset = Math.cos(train.wheelPhase) * 6;
+  ctx.fillStyle = '#757B80';
+  ctx.fillRect(-44 + rodOffset, -37, 94, 3);
+  ctx.fillRect(-44 - rodOffset, 34, 94, 3);
+
+  // Rear Buffer Beam (classic LB&SCR crimson red)
+  ctx.fillStyle = '#9B2E29';
+  ctx.fillRect(-84, -32, 8, 64);
+  // Rear iron buffers
+  drawBuffer(ctx, -86, -21, -1);
+  drawBuffer(ctx, -86, 21, -1);
+
+  // Front Buffer Beam (crimson red)
+  ctx.fillStyle = '#B3352F';
+  ctx.fillRect(74, -33, 9, 66);
+  drawBuffer(ctx, 85, -21, 1);
+  drawBuffer(ctx, 85, 21, 1);
+  // Front iron coupling hook
+  ctx.fillStyle = '#36383B';
+  ctx.fillRect(83, -3, 7, 6);
+
+  // Spiked Steel Ram Plow / Cowcatcher (if upgraded)
+  if (train.upgrades.ramPlow > 0) {
+    drawRamPlow(ctx, train.upgrades.ramPlow);
+  }
+
+  // Full-length weathered black steel running plate (footplate)
+  ctx.fillStyle = '#232527';
+  roundRect(ctx, -78, -33, 154, 66, 4);
+  ctx.fill();
+  ctx.strokeStyle = '#3F4347';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // ---- ICONIC E2 CLASS EXTENDED SIDE WATER TANKS ----
+  // The defining silhouette of an E2 0-6-0T: long boxy side tanks flanking the boiler!
+  const tankColor = train.hitFlash > 0 ? '#86B8BF' : '#356E76';
+  const tankDark = train.hitFlash > 0 ? '#65989F' : '#254F56';
+  const tankHighlight = '#4D8E96';
+
+  // Port (top) water tank & Starboard (bottom) water tank
+  for (const side of [-1, 1]) {
+    const ty = side < 0 ? -31 : 14;
+    ctx.fillStyle = tankColor;
+    ctx.fillRect(-20, ty, 74, 17);
+
+    // Subtle weathered panel shading
+    ctx.fillStyle = tankDark;
+    ctx.fillRect(-20, side < 0 ? ty : ty + 12, 74, 5);
+
+    // Classic faded cream/gold railway lining stripe
+    ctx.strokeStyle = 'rgba(232, 198, 128, 0.52)';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(-18, ty + 2, 70, 13);
+
+    // Brass water tank filler hatch
+    ctx.fillStyle = '#2B2E30';
+    ctx.fillRect(28, ty + 4, 14, 9);
+    ctx.fillStyle = '#C49645';
+    ctx.fillRect(30, ty + 5.5, 10, 6);
+
+    // Top specular edge
+    ctx.fillStyle = tankHighlight;
+    ctx.fillRect(-20, side < 0 ? ty + 14 : ty, 74, 2);
+  }
+
+  // ---- CYLINDRICAL BOILER & DARK IRON SMOKEBOX ----
+  // Boiler barrel (between the extended E2 side tanks)
+  const boilerGrad = ctx.createLinearGradient(0, -17, 0, 17);
+  boilerGrad.addColorStop(0, '#224950');
+  boilerGrad.addColorStop(0.45, '#468891');
+  boilerGrad.addColorStop(0.65, '#356E76');
+  boilerGrad.addColorStop(1, '#1C3C42');
+  ctx.fillStyle = train.hitFlash > 0 ? '#97C7CE' : boilerGrad;
+  ctx.fillRect(-24, -15.5, 72, 31);
+
+  // Brass boiler strap bands
+  ctx.fillStyle = '#C89947';
+  ctx.fillRect(10, -15.5, 3, 31);
+  ctx.fillRect(38, -15.5, 3, 31);
+
+  // Forward Black Iron Smokebox (cylindrical saddle ahead of tanks)
+  const smokeGrad = ctx.createLinearGradient(0, -18, 0, 18);
+  smokeGrad.addColorStop(0, '#1B1D1F');
+  smokeGrad.addColorStop(0.45, '#3C4045');
+  smokeGrad.addColorStop(1, '#151719');
+  ctx.fillStyle = smokeGrad;
+  roundRect(ctx, 44, -17, 30, 34, 4);
+  ctx.fill();
+  ctx.strokeStyle = '#4B5056';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Front curved smokebox door boss & brass dart handles
+  ctx.fillStyle = '#2A2D30';
+  ctx.beginPath();
+  ctx.ellipse(74, 0, 4.5, 12, 0, -Math.PI / 2, Math.PI / 2);
+  ctx.fill();
+
+  // Central E2 Steam Dome (prominent brass-capped dome on boiler top)
+  ctx.fillStyle = 'rgba(0,0,0,0.4)';
+  ctx.beginPath();
+  ctx.arc(24, 2, 10.5, 0, Math.PI * 2);
+  ctx.fill();
+  const domeGrad = ctx.createRadialGradient(22, -2, 2, 24, 0, 10);
+  domeGrad.addColorStop(0, '#6CAEB5');
+  domeGrad.addColorStop(0.65, '#346B73');
+  domeGrad.addColorStop(1, '#1C3C42');
+  ctx.fillStyle = domeGrad;
+  ctx.beginPath();
+  ctx.arc(24, 0, 9.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#C89947';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  // Brass safety valves behind dome
+  ctx.fillStyle = '#D9A74E';
+  ctx.beginPath();
+  ctx.arc(4, -3.5, 3, 0, Math.PI * 2);
+  ctx.arc(4, 3.5, 3, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Tall Smokebox Chimney Stack (top-down ring + glowing ember interior)
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.beginPath();
+  ctx.arc(59, 3, 10, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#24272A';
+  ctx.beginPath();
+  ctx.arc(58, 0, 9.5, 0, Math.PI * 2);
+  ctx.fill();
+  // Copper/Brass chimney lip
+  ctx.strokeStyle = '#C99645';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.arc(58, 0, 8.2, 0, Math.PI * 2);
+  ctx.stroke();
+  // Deep chimney bore with glowing firebox embers
+  ctx.fillStyle = '#0F1012';
+  ctx.beginPath();
+  ctx.arc(58, 0, 5.4, 0, Math.PI * 2);
+  ctx.fill();
+  const emberPulse = 0.45 + Math.sin(time * 10) * 0.25 + train.upgrades.steamBoiler * 0.1;
+  ctx.fillStyle = `rgba(242, 128, 36, ${Math.min(0.95, emberPulse)})`;
+  ctx.beginPath();
+  ctx.arc(58, 0, 3.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Front Headlamp housing on smokebox front
+  ctx.fillStyle = '#2B2D30';
+  ctx.fillRect(72, -5.5, 6, 11);
+  ctx.fillStyle = '#FFE39E';
+  ctx.fillRect(76.5, -4, 2.5, 8);
+
+  // ---- E2 CAB & REAR COAL BUNKER ----
+  // Coal Bunker (back section -76 to -52)
+  ctx.fillStyle = '#264E54';
+  ctx.fillRect(-76, -28, 25, 56);
+  ctx.fillStyle = '#18191B';
+  ctx.fillRect(-73, -23, 19, 46);
+  // Coal lumps inside bunker
+  const coalPositions = [
+    [-69, -17],
+    [-62, -12],
+    [-68, -4],
+    [-60, 2],
+    [-69, 9],
+    [-61, 15],
+    [-66, 18],
+  ];
+  for (const [cx, cy] of coalPositions) {
+    ctx.fillStyle = '#2D2E30';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // If steam boiler is upgraded, faint glowing hot coals in bunker
+  if (train.upgrades.steamBoiler >= 2) {
+    ctx.fillStyle = `rgba(245, 130, 35, ${0.35 + Math.sin(time * 9) * 0.15})`;
+    ctx.beginPath();
+    ctx.arc(-64, 0, 7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Glowing Firebox warmth spilling beneath cab front
+  const fireboxAlpha = 0.35 + Math.sin(time * 12) * 0.1;
+  ctx.fillStyle = `rgba(248, 140, 36, ${fireboxAlpha})`;
+  ctx.fillRect(-24, -14, 7, 28);
+
+  // E2 Cab Roof (-52 to -16)
+  const roofGrad = ctx.createLinearGradient(0, -30, 0, 30);
+  roofGrad.addColorStop(0, '#2B2E32');
+  roofGrad.addColorStop(0.5, '#4A4E54');
+  roofGrad.addColorStop(1, '#26292D');
+  ctx.fillStyle = train.hitFlash > 0 ? '#9EA4AA' : roofGrad;
+  roundRect(ctx, -53, -30, 37, 60, 3);
+  ctx.fill();
+  ctx.strokeStyle = '#191B1E';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Cab roof rain gutters & rivets
+  ctx.fillStyle = '#626870';
+  ctx.fillRect(-52, -29, 35, 2.5);
+  ctx.fillRect(-52, 26.5, 35, 2.5);
+
+  // ---- RIVETED BOILER ARMOR PLATING (Visual Upgrade) ----
+  if (train.upgrades.boilerArmor > 0) {
+    drawBoilerArmor(ctx, train.upgrades.boilerArmor);
+  }
+
+  // ---- SIDE-TANK AUTO-TURRETS (Visual Upgrade) ----
+  if (train.upgrades.tankTurrets >= 1) {
+    drawSideTurret(
+      ctx,
+      12,
+      -23,
+      train.portTurretAngle,
+      train.upgrades.tankTurrets,
+      train.portFlash
+    );
+  }
+  if (train.upgrades.tankTurrets >= 2) {
+    drawSideTurret(
+      ctx,
+      12,
+      23,
+      train.starboardTurretAngle,
+      train.upgrades.tankTurrets,
+      train.starboardFlash
+    );
+  }
+
+  // ---- CAB ROOF AUTOCANNON / FLAK TURRET (Visual Upgrade) ----
+  if (train.upgrades.cabFlak > 0) {
+    drawCabFlakTurret(
+      ctx,
+      -63,
+      0,
+      train.flakAngle,
+      train.upgrades.cabFlak,
+      train.flakFlash
+    );
+  }
+
+  // ---- PLAYER ENGINEER IN CAB ROOF HATCH (Aims 360° with equipped weapon) ----
+  drawEngineerGunner(
+    ctx,
+    -35,
+    0,
+    train.aimAngle,
+    train.activeWeapon,
+    train.recoil,
+    train.muzzleFlash
+  );
+
+  ctx.restore();
+}
+
+function drawBuffer(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  dir: number
+) {
+  ctx.fillStyle = '#4B4F54';
+  ctx.fillRect(dir > 0 ? x - 3 : x - 2, y - 3, 5, 6);
+  ctx.fillStyle = '#8C9298';
+  ctx.fillRect(dir > 0 ? x + 1 : x - 4, y - 6, 3, 12);
+}
+
+function drawRamPlow(ctx: CanvasRenderingContext2D, level: number) {
+  const tipX = 104 + level * 6;
+  const wingY = 36 + level * 2.5;
+
+  // Welded steel V-plow body
+  ctx.fillStyle = '#4A4D52';
+  ctx.beginPath();
+  ctx.moveTo(81, -wingY);
+  ctx.lineTo(tipX, 0);
+  ctx.lineTo(81, wingY);
+  ctx.closePath();
+  ctx.fill();
+
+  // Inner armored ribbing
+  ctx.strokeStyle = '#25272A';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.strokeStyle = '#7E848A';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(82, -wingY * 0.65);
+  ctx.lineTo(tipX - 8, 0);
+  ctx.lineTo(82, wingY * 0.65);
+  ctx.stroke();
+
+  // Hazard iron spikes along plow edges (more menacing at higher levels)
+  const spikes = 2 + level;
+  ctx.fillStyle = level >= 3 ? '#D68928' : '#A6ADB3';
+  for (let i = 1; i <= spikes; i++) {
+    const t = i / (spikes + 1);
+    const sx = 81 + (tipX - 81) * t;
+    const sy = wingY * (1 - t);
+    // Upper spike
+    ctx.beginPath();
+    ctx.moveTo(sx - 3, -sy);
+    ctx.lineTo(sx + 8, -sy - 5);
+    ctx.lineTo(sx + 4, -sy + 2);
+    ctx.closePath();
+    ctx.fill();
+    // Lower spike
+    ctx.beginPath();
+    ctx.moveTo(sx - 3, sy);
+    ctx.lineTo(sx + 8, sy + 5);
+    ctx.lineTo(sx + 4, sy - 2);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Front reinforced nose blade
+  ctx.fillStyle = level >= 4 ? '#E89020' : '#B7BEC4';
+  ctx.beginPath();
+  ctx.moveTo(tipX - 6, -4);
+  ctx.lineTo(tipX + 9, 0);
+  ctx.lineTo(tipX - 6, 4);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawBoilerArmor(ctx: CanvasRenderingContext2D, level: number) {
+  ctx.save();
+  // Bolted steel side skirt plates along outer edges of E2 water tanks
+  ctx.fillStyle = '#4E5257';
+  ctx.strokeStyle = '#222427';
+  ctx.lineWidth = 1.5;
+
+  const thickness = 3.5 + level * 1.1;
+  // Upper & lower armored tank guards
+  ctx.fillRect(-24, -33 - thickness * 0.6, 80, thickness);
+  ctx.strokeRect(-24, -33 - thickness * 0.6, 80, thickness);
+  ctx.fillRect(-24, 33 - thickness * 0.4, 80, thickness);
+  ctx.strokeRect(-24, 33 - thickness * 0.4, 80, thickness);
+
+  if (level >= 2) {
+    // Cab flank armor slabs
+    ctx.fillStyle = '#5B5F66';
+    ctx.fillRect(-74, -32 - thickness * 0.5, 48, thickness);
+    ctx.fillRect(-74, 32 - thickness * 0.5, 48, thickness);
+  }
+
+  if (level >= 3) {
+    // Reinforced riveted nose collar & brass bolts
+    ctx.fillStyle = '#C99645';
+    for (let bx = -18; bx <= 48; bx += 16) {
+      ctx.fillRect(bx, -33, 2.5, 2.5);
+      ctx.fillRect(bx, 30.5, 2.5, 2.5);
+    }
+  }
+
+  if (level >= 4) {
+    // Side anti-climber spikes along armor skirt
+    ctx.fillStyle = '#9BA2A8';
+    for (let sx = -60; sx <= 44; sx += 26) {
+      ctx.beginPath();
+      ctx.moveTo(sx - 3, -36);
+      ctx.lineTo(sx, -43);
+      ctx.lineTo(sx + 3, -36);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(sx - 3, 36);
+      ctx.lineTo(sx, 43);
+      ctx.lineTo(sx + 3, 36);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function drawSideTurret(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  level: number,
+  flash: number
+) {
+  ctx.save();
+  ctx.translate(x, y);
+
+  // Circular bolted mount ring
+  ctx.fillStyle = '#2A2D30';
+  ctx.beginPath();
+  ctx.arc(0, 0, 8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#6A7077';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  ctx.rotate(angle);
+  // Turret housing
+  ctx.fillStyle = level >= 4 ? '#C48A34' : '#5E646B';
+  ctx.fillRect(-5, -4.5, 11, 9);
+
+  // Single or twin barrels
+  ctx.fillStyle = '#232629';
+  if (level >= 3) {
+    ctx.fillRect(5, -3.5, 13, 2.4);
+    ctx.fillRect(5, 1.1, 13, 2.4);
+  } else {
+    ctx.fillRect(5, -1.6, 12, 3.2);
+  }
+
+  if (flash > 0) {
+    ctx.fillStyle = '#FFE48A';
+    ctx.beginPath();
+    ctx.arc(19, 0, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function drawCabFlakTurret(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  level: number,
+  flash: number
+) {
+  ctx.save();
+  ctx.translate(x, y);
+
+  // Heavy armored pedestal over rear bunker
+  ctx.fillStyle = '#232629';
+  ctx.beginPath();
+  ctx.arc(0, 0, 12, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#C99038';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.rotate(angle);
+  // Breech block
+  ctx.fillStyle = '#4B5056';
+  ctx.fillRect(-9, -7, 17, 14);
+  ctx.fillStyle = '#D98B2B';
+  ctx.fillRect(-6, -5, 5, 10);
+
+  // Heavy barrel(s)
+  ctx.fillStyle = '#2E3236';
+  if (level >= 3) {
+    ctx.fillRect(6, -5, 18, 4);
+    ctx.fillRect(6, 1, 18, 4);
+  } else {
+    ctx.fillRect(6, -3, 18, 6);
+  }
+
+  if (flash > 0) {
+    ctx.fillStyle = '#FF9C3B';
+    ctx.beginPath();
+    ctx.arc(27, 0, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFF5C4';
+    ctx.beginPath();
+    ctx.arc(26, 0, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawEngineerGunner(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  weapon: WeaponId,
+  recoil: number,
+  muzzleFlash: number
+) {
+  ctx.save();
+  ctx.translate(x, y);
+
+  // Cab roof cupola hatch rim
+  ctx.fillStyle = '#1E2023';
+  ctx.beginPath();
+  ctx.arc(0, 0, 12.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#737A82';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.rotate(angle);
+
+  // Engineer shoulders / coat
+  ctx.fillStyle = '#524336';
+  ctx.beginPath();
+  ctx.ellipse(-1, 0, 7.5, 10.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Gun arms + Weapon silhouette
+  const kick = recoil * 5;
+  ctx.fillStyle = '#242628';
+  let muzzleX = 20;
+
+  if (weapon === 'pistol') {
+    ctx.fillStyle = '#6B5644';
+    ctx.fillRect(3, -3.5, 8, 7);
+    ctx.fillStyle = '#9EA5AC';
+    ctx.fillRect(10 - kick, -2, 10, 4);
+    muzzleX = 21 - kick;
+  } else if (weapon === 'shotgun') {
+    ctx.fillStyle = '#7A4B2A';
+    ctx.fillRect(4 - kick, -3.5, 9, 7);
+    ctx.fillStyle = '#383C40';
+    ctx.fillRect(12 - kick, -3, 13, 6);
+    muzzleX = 26 - kick;
+  } else if (weapon === 'smg') {
+    ctx.fillStyle = '#3A3E42';
+    ctx.fillRect(5 - kick, -3.5, 14, 7);
+    ctx.fillStyle = '#6B7278';
+    ctx.fillRect(16 - kick, -1.8, 7, 3.6);
+    muzzleX = 24 - kick;
+  } else if (weapon === 'rifle') {
+    ctx.fillStyle = '#5E4430';
+    ctx.fillRect(2 - kick, -3, 10, 6);
+    ctx.fillStyle = '#8FA0AB';
+    ctx.fillRect(11 - kick, -2, 19, 4);
+    muzzleX = 31 - kick;
+  } else if (weapon === 'launcher') {
+    ctx.fillStyle = '#4B4E52';
+    ctx.fillRect(2 - kick, -5, 22, 10);
+    ctx.fillStyle = '#E89020';
+    ctx.fillRect(19 - kick, -5.5, 4, 11);
+    muzzleX = 26 - kick;
+  }
+
+  // Muzzle flash
+  if (muzzleFlash > 0) {
+    ctx.fillStyle = weapon === 'rifle' ? '#B3F0FF' : '#FFE180';
+    ctx.beginPath();
+    ctx.ellipse(muzzleX + 5, 0, 9, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(muzzleX + 2, 0, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Engineer goggles / steel helmet
+  ctx.fillStyle = '#3B4248';
+  ctx.beginPath();
+  ctx.arc(0, 0, 6.4, 0, Math.PI * 2);
+  ctx.fill();
+  // Brass goggles strap accent
+  ctx.fillStyle = '#E89020';
+  ctx.fillRect(3.2, -4, 2.2, 8);
+
+  ctx.restore();
+}
+
+function drawProjectiles(
+  ctx: CanvasRenderingContext2D,
+  projectiles: RenderProjectile[]
+) {
+  for (const p of projectiles) {
+    ctx.save();
+    const angle = Math.atan2(p.vy, p.vx);
+    ctx.translate(p.x, p.y);
+    ctx.rotate(angle);
+
+    if (p.fromEnemy) {
+      // Glowing toxic acid glob from Bile Spitter
+      ctx.fillStyle = 'rgba(155, 232, 59, 0.32)';
+      ctx.beginPath();
+      ctx.arc(0, 0, p.radius * 1.9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#A8F244';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, p.radius * 1.25, p.radius * 0.9, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (p.isExplosive || p.isFlak) {
+      // Fiery mortar / flak shell
+      ctx.fillStyle = 'rgba(255, 130, 40, 0.35)';
+      ctx.beginPath();
+      ctx.arc(-4, 0, p.radius * 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FF7E2E';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, p.radius * 1.7, p.radius, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFF2C2';
+      ctx.beginPath();
+      ctx.arc(2, 0, p.radius * 0.65, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (p.isPiercing) {
+      // High-velocity glowing rail rifle slug + tracer
+      ctx.strokeStyle = 'rgba(155, 229, 255, 0.55)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(-26, 0);
+      ctx.lineTo(4, 0);
+      ctx.stroke();
+
+      ctx.fillStyle = '#E8FAFF';
+      ctx.fillRect(-10, -1.6, 16, 3.2);
+    } else {
+      // Standard brass bullet tracer
+      ctx.strokeStyle = p.color;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = p.radius * 1.3;
+      ctx.beginPath();
+      ctx.moveTo(-14, 0);
+      ctx.lineTo(0, 0);
+      ctx.stroke();
+
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#FFF6D6';
+      ctx.fillRect(-3, -p.radius * 0.55, 8, p.radius * 1.1);
+    }
+
+    ctx.restore();
+  }
+}
+
+function drawParticles(
+  ctx: CanvasRenderingContext2D,
+  particles: RenderParticle[]
+) {
+  for (const pt of particles) {
+    const t = 1 - pt.life / pt.maxLife;
+    const size = pt.size + (pt.endSize - pt.size) * t;
+    const alpha = Math.max(0, pt.alpha * (1 - t));
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(pt.x, pt.y);
+
+    if (pt.kind === 'ring') {
+      ctx.strokeStyle = pt.color;
+      ctx.lineWidth = Math.max(1.5, 6 * (1 - t));
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(1, size), 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (pt.kind === 'shell') {
+      ctx.rotate(pt.rot);
+      ctx.fillStyle = pt.color;
+      ctx.fillRect(-2.5, -1, 5, 2);
+    } else if (pt.kind === 'debris') {
+      ctx.rotate(pt.rot);
+      ctx.fillStyle = pt.color;
+      ctx.fillRect(-size * 0.5, -size * 0.5, size, size * 0.7);
+    } else {
+      ctx.fillStyle = pt.color;
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(0.8, size), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
+function drawFloatingTexts(
+  ctx: CanvasRenderingContext2D,
+  texts: RenderFloatingText[]
+) {
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (const ft of texts) {
+    const alpha = Math.min(1, (ft.life / ft.maxLife) * 1.6);
+    ctx.globalAlpha = alpha;
+    ctx.font = `700 ${Math.round(13 * ft.scale)}px "JetBrains Mono", monospace`;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+    ctx.fillText(ft.text, ft.x + 1, ft.y + 1);
+    ctx.fillStyle = ft.color;
+    ctx.fillText(ft.text, ft.x, ft.y);
+  }
+  ctx.restore();
+}
+
+function drawCrosshair(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  reloading: boolean,
+  reloadProgress: number,
+  recoil: number
+) {
+  const spread = 9 + recoil * 10;
+  ctx.save();
+  ctx.translate(x, y);
+
+  if (reloading) {
+    // Crisp radial reload progress arc around reticle
+    ctx.strokeStyle = 'rgba(242, 237, 228, 0.25)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 15, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#E89020';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(
+      0,
+      0,
+      15,
+      -Math.PI / 2,
+      -Math.PI / 2 + Math.PI * 2 * reloadProgress
+    );
+    ctx.stroke();
+  } else {
+    ctx.strokeStyle = 'rgba(242, 237, 228, 0.9)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-spread - 6, 0);
+    ctx.lineTo(-spread, 0);
+    ctx.moveTo(spread, 0);
+    ctx.lineTo(spread + 6, 0);
+    ctx.moveTo(0, -spread - 6);
+    ctx.lineTo(0, -spread);
+    ctx.moveTo(0, spread);
+    ctx.lineTo(0, spread + 6);
+    ctx.stroke();
+
+    ctx.fillStyle = '#E89020';
+    ctx.beginPath();
+    ctx.arc(0, 0, 2.1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function roundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}

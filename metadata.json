@@ -1,0 +1,6 @@
+{
+  "name": "Iron Line E2",
+  "description": "Control an armored E2 class steam locomotive through a post-apocalyptic wasteland, shooting zombies to collect coins, upgrade weapons, and arm your train.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

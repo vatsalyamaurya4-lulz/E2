@@ -1,0 +1,1861 @@
+import { soundEngine } from './audio';
+import {
+  getMaxHullHp,
+  getWeaponStats,
+  SECTORS,
+  TRAIN_UPGRADES,
+  WEAPON_ORDER,
+  WEAPONS,
+} from './catalog';
+import {
+  type RenderCoin,
+  type RenderDecal,
+  type RenderFloatingText,
+  type RenderObstacle,
+  type RenderParticle,
+  type RenderProjectile,
+  type RenderState,
+  type RenderZombie,
+  renderGameScene,
+} from './renderer';
+import type {
+  GameState,
+  HudSnapshot,
+  PlayerWeaponState,
+  TrainUpgradeId,
+  TrainUpgradesState,
+  WeaponId,
+  ZombieKind,
+} from './types';
+
+interface ZombieEntity extends RenderZombie {
+  vx: number;
+  vy: number;
+  speed: number;
+  damage: number;
+  coinValue: number;
+  attackCooldown: number;
+  spitCooldown: number;
+  knockVx: number;
+  knockVy: number;
+}
+
+interface ProjectileEntity extends RenderProjectile {
+  damage: number;
+  pierceLeft: number;
+  hitIds: Set<number>;
+  explosiveRadius: number;
+  knockback: number;
+}
+
+interface ObstacleEntity extends RenderObstacle {
+  coinBonus: number;
+}
+
+const HIGH_SCORE_KEY = 'iron_line_e2_highscore_v1';
+
+export class IronLineEngine {
+  public gameState: GameState = 'TITLE_MENU';
+
+  private trainX = 0;
+  private trainVx = 0;
+  private throttle = 0; // -1 to 1
+  private wheelPhase = 0;
+  private chugAccum = 0;
+
+  private hp = 140;
+  private maxHp = 140;
+  private hitFlash = 0;
+  private coins = 0;
+  private score = 0;
+  private kills = 0;
+  private maxDistanceX = 0;
+  private highScore = 0;
+
+  private wave = 1;
+  private waveTimer = 0;
+  private waveKills = 0;
+  private spawnTimer = 0.8;
+  private bossSpawnedForWave = 0;
+  private nextObstacleX = 520;
+  private nextCrateX = 360;
+  private nextSectorMilestone = 350;
+
+  private activeWeapon: WeaponId = 'pistol';
+  private weapons!: Record<WeaponId, PlayerWeaponState>;
+  private upgrades!: TrainUpgradesState;
+
+  private fireCooldown = 0;
+  private reloading = false;
+  private reloadElapsed = 0;
+  private reloadTotal = 950;
+  private recoil = 0;
+  private muzzleFlash = 0;
+
+  private steamCharge = 100;
+  private steamBlastTimer = 0;
+  private steamBlastRadius = 180;
+
+  private portTurretAngle = -Math.PI / 2;
+  private starboardTurretAngle = Math.PI / 2;
+  private flakAngle = 0;
+  private portCooldown = 0;
+  private starboardCooldown = 0;
+  private flakCooldown = 0;
+  private portFlash = 0;
+  private starboardFlash = 0;
+  private flakFlash = 0;
+
+  private cameraX = 140;
+  private shakeMag = 0;
+  private time = 0;
+  private smokeTimer = 0;
+
+  private bannerMessage: string | null = null;
+  private bannerTimer = 0;
+
+  private nextEntityId = 1;
+  private zombies: ZombieEntity[] = [];
+  private projectiles: ProjectileEntity[] = [];
+  private coinsList: RenderCoin[] = [];
+  private obstacles: ObstacleEntity[] = [];
+  private particles: RenderParticle[] = [];
+  private decals: RenderDecal[] = [];
+  private floatingTexts: RenderFloatingText[] = [];
+
+  private keys = new Set<string>();
+  private mouseDown = false;
+  private mouseScreenX = 640;
+  private mouseScreenY = 360;
+  private viewportW = 1280;
+  private viewportH = 720;
+
+  private onStateChange?: (state: GameState) => void;
+  private onHudSync?: (snapshot: HudSnapshot) => void;
+  private hudSyncTimer = 0;
+
+  constructor(callbacks?: {
+    onStateChange?: (state: GameState) => void;
+    onHudSync?: (snapshot: HudSnapshot) => void;
+  }) {
+    this.onStateChange = callbacks?.onStateChange;
+    this.onHudSync = callbacks?.onHudSync;
+    this.loadHighScore();
+    this.resetWorld();
+  }
+
+  private loadHighScore() {
+    try {
+      const saved = localStorage.getItem(HIGH_SCORE_KEY);
+      if (saved) this.highScore = Math.max(0, parseInt(saved, 10) || 0);
+    } catch {
+      // ignore storage failure
+    }
+  }
+
+  private saveHighScore() {
+    if (this.score > this.highScore) {
+      this.highScore = this.score;
+      try {
+        localStorage.setItem(HIGH_SCORE_KEY, String(this.highScore));
+      } catch {
+        // ignore storage failure
+      }
+    }
+  }
+
+  public resetWorld() {
+    this.trainX = 0;
+    this.trainVx = 65; // Start chugging gently forward
+    this.throttle = 0.25;
+    this.wheelPhase = 0;
+    this.chugAccum = 0;
+
+    this.upgrades = {
+      ramPlow: 0,
+      boilerArmor: 0,
+      tankTurrets: 0,
+      cabFlak: 0,
+      steamBoiler: 0,
+    };
+
+    this.maxHp = getMaxHullHp(0);
+    this.hp = this.maxHp;
+    this.hitFlash = 0;
+    this.coins = 0;
+    this.score = 0;
+    this.kills = 0;
+    this.maxDistanceX = 0;
+
+    this.wave = 1;
+    this.waveTimer = 0;
+    this.waveKills = 0;
+    this.spawnTimer = 0.9;
+    this.bossSpawnedForWave = 0;
+    this.nextObstacleX = 760;
+    this.nextCrateX = 480;
+    this.nextSectorMilestone = 350;
+
+    this.activeWeapon = 'pistol';
+    this.weapons = {
+      pistol: { unlocked: true, level: 1, ammo: WEAPONS.pistol.magSize },
+      shotgun: { unlocked: false, level: 1, ammo: WEAPONS.shotgun.magSize },
+      smg: { unlocked: false, level: 1, ammo: WEAPONS.smg.magSize },
+      rifle: { unlocked: false, level: 1, ammo: WEAPONS.rifle.magSize },
+      launcher: { unlocked: false, level: 1, ammo: WEAPONS.launcher.magSize },
+    };
+
+    this.fireCooldown = 0;
+    this.reloading = false;
+    this.reloadElapsed = 0;
+    this.recoil = 0;
+    this.muzzleFlash = 0;
+
+    this.steamCharge = 100;
+    this.steamBlastTimer = 0;
+
+    this.portTurretAngle = -Math.PI / 2;
+    this.starboardTurretAngle = Math.PI / 2;
+    this.flakAngle = 0;
+    this.portCooldown = 0;
+    this.starboardCooldown = 0;
+    this.flakCooldown = 0;
+    this.portFlash = 0;
+    this.starboardFlash = 0;
+    this.flakFlash = 0;
+
+    this.cameraX = 160;
+    this.shakeMag = 0;
+    this.smokeTimer = 0;
+    this.zombies = [];
+    this.projectiles = [];
+    this.coinsList = [];
+    this.obstacles = [];
+    this.particles = [];
+    this.decals = [];
+    this.floatingTexts = [];
+    this.keys.clear();
+    this.mouseDown = false;
+
+    this.showBanner('Sector 1 — Ashen Yard', 2.8);
+    this.emitHud();
+  }
+
+  public startNewGame() {
+    soundEngine.unlock();
+    this.resetWorld();
+    this.setGameState('PLAYING');
+    soundEngine.playSteamWhistleBlast();
+  }
+
+  public setGameState(next: GameState) {
+    this.gameState = next;
+    if (next !== 'PLAYING') {
+      this.mouseDown = false;
+      this.keys.clear();
+    }
+    this.onStateChange?.(next);
+    this.emitHud();
+  }
+
+  public togglePause() {
+    if (this.gameState === 'PLAYING') {
+      this.setGameState('PAUSED');
+    } else if (this.gameState === 'PAUSED') {
+      this.setGameState('PLAYING');
+    }
+  }
+
+  public toggleWorkshop() {
+    if (this.gameState === 'PLAYING') {
+      this.setGameState('WORKSHOP');
+    } else if (this.gameState === 'WORKSHOP') {
+      this.setGameState('PLAYING');
+    }
+  }
+
+  public setViewport(w: number, h: number) {
+    this.viewportW = Math.max(320, w);
+    this.viewportH = Math.max(240, h);
+  }
+
+  public handleKeyDown(code: string) {
+    if (this.gameState === 'TITLE_MENU' || this.gameState === 'GAME_OVER') {
+      return;
+    }
+    if (code === 'Escape' || code === 'KeyP') {
+      if (this.gameState === 'WORKSHOP') {
+        this.setGameState('PLAYING');
+      } else {
+        this.togglePause();
+      }
+      return;
+    }
+    if (code === 'KeyB' || code === 'Tab') {
+      if (this.gameState === 'PLAYING' || this.gameState === 'WORKSHOP') {
+        this.toggleWorkshop();
+      }
+      return;
+    }
+    if (this.gameState !== 'PLAYING') return;
+
+    this.keys.add(code);
+
+    if (code === 'KeyR') {
+      this.startReload();
+    } else if (code === 'Space') {
+      this.triggerSteamBlast();
+    } else if (code === 'Digit1') {
+      this.selectWeapon('pistol');
+    } else if (code === 'Digit2') {
+      this.selectWeapon('shotgun');
+    } else if (code === 'Digit3') {
+      this.selectWeapon('smg');
+    } else if (code === 'Digit4') {
+      this.selectWeapon('rifle');
+    } else if (code === 'Digit5') {
+      this.selectWeapon('launcher');
+    }
+  }
+
+  public handleKeyUp(code: string) {
+    this.keys.delete(code);
+  }
+
+  public handlePointerMove(screenX: number, screenY: number) {
+    this.mouseScreenX = screenX;
+    this.mouseScreenY = screenY;
+  }
+
+  public handlePointerDown(button: number) {
+    if (button !== 0) return;
+    soundEngine.unlock();
+    if (this.gameState === 'PLAYING') {
+      this.mouseDown = true;
+    }
+  }
+
+  public handlePointerUp(button: number) {
+    if (button === 0) {
+      this.mouseDown = false;
+    }
+  }
+
+  public selectWeapon(id: WeaponId) {
+    const wState = this.weapons[id];
+    if (!wState || !wState.unlocked) return;
+    if (this.activeWeapon === id) return;
+    this.activeWeapon = id;
+    this.reloading = false;
+    this.reloadElapsed = 0;
+    this.fireCooldown = 0.08;
+    soundEngine.playReload();
+    this.emitHud();
+  }
+
+  public buyOrUpgradeWeapon(id: WeaponId): boolean {
+    const def = WEAPONS[id];
+    const wState = this.weapons[id];
+    if (!wState.unlocked) {
+      if (this.coins < def.unlockCost) return false;
+      this.coins -= def.unlockCost;
+      wState.unlocked = true;
+      wState.level = 1;
+      wState.ammo = getWeaponStats(id, 1).magSize;
+      this.activeWeapon = id;
+      this.reloading = false;
+      soundEngine.playUpgrade();
+      this.showBanner(`Unlocked ${def.name}`, 2.2);
+      this.emitHud();
+      return true;
+    }
+
+    if (wState.level >= 4) return false;
+    const cost = def.upgradeCosts[wState.level - 1];
+    if (this.coins < cost) return false;
+
+    this.coins -= cost;
+    wState.level += 1;
+    wState.ammo = getWeaponStats(id, wState.level).magSize;
+    this.activeWeapon = id;
+    this.reloading = false;
+    soundEngine.playUpgrade();
+    this.emitHud();
+    return true;
+  }
+
+  public buyTrainUpgrade(id: TrainUpgradeId): boolean {
+    const def = TRAIN_UPGRADES[id];
+    const current = this.upgrades[id];
+    if (current >= def.maxLevel) return false;
+    const cost = def.costs[current];
+    if (this.coins < cost) return false;
+
+    this.coins -= cost;
+    this.upgrades[id] = current + 1;
+
+    if (id === 'boilerArmor') {
+      const oldMax = this.maxHp;
+      this.maxHp = getMaxHullHp(this.upgrades.boilerArmor);
+      this.hp = Math.min(this.maxHp, this.hp + (this.maxHp - oldMax));
+    }
+
+    soundEngine.playUpgrade();
+    this.showBanner(`${def.name} Lv ${this.upgrades[id]} Installed`, 2.2);
+    this.emitHud();
+    return true;
+  }
+
+  public getRepairCost(): number {
+    const missing = Math.max(0, this.maxHp - this.hp);
+    if (missing <= 0) return 0;
+    return Math.max(12, Math.ceil(missing * 0.42));
+  }
+
+  public repairTrain(): boolean {
+    const cost = this.getRepairCost();
+    if (cost <= 0 || this.coins < cost) return false;
+    this.coins -= cost;
+    this.hp = this.maxHp;
+    soundEngine.playUpgrade();
+    this.spawnFloatingText(this.trainX, -42, 'HULL REPAIRED', '#6BE694', 1.15);
+    this.emitHud();
+    return true;
+  }
+
+  public triggerSteamBlast() {
+    if (this.gameState !== 'PLAYING') return;
+    if (this.steamCharge < 100) return;
+
+    this.steamCharge = 0;
+    this.steamBlastTimer = 0.55;
+    const boilerLvl = this.upgrades.steamBoiler;
+    this.steamBlastRadius = 175 + boilerLvl * 38;
+    const blastDamage = 42 + boilerLvl * 26;
+    const blastPush = 520 + boilerLvl * 110;
+
+    soundEngine.playSteamWhistleBlast();
+    this.shakeMag = Math.max(this.shakeMag, 9);
+
+    // Emit billowing white steam burst particles around E2 cylinder cocks
+    for (let i = 0; i < 34; i++) {
+      const a = (i / 34) * Math.PI * 2 + (Math.random() - 0.5) * 0.2;
+      const spd = 140 + Math.random() * 260;
+      this.particles.push({
+        x: this.trainX + (Math.random() - 0.5) * 70,
+        y: (Math.random() - 0.5) * 32,
+        vx: Math.cos(a) * spd + this.trainVx * 0.25,
+        vy: Math.sin(a) * spd,
+        size: 10 + Math.random() * 10,
+        endSize: 32 + Math.random() * 20,
+        color: '#E5EAE8',
+        alpha: 0.72,
+        life: 0.55 + Math.random() * 0.25,
+        maxLife: 0.8,
+        kind: 'steam',
+        rot: 0,
+        vrot: 0,
+      });
+    }
+
+    // Damage and knock back every zombie inside the superheated steam radius
+    for (let i = this.zombies.length - 1; i >= 0; i--) {
+      const z = this.zombies[i];
+      const dx = z.x - this.trainX;
+      const dy = z.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist <= this.steamBlastRadius + z.radius) {
+        const ang = Math.atan2(dy, dx || 1);
+        const factor = z.kind === 'boss' ? 0.35 : 1;
+        z.knockVx += Math.cos(ang) * blastPush * factor;
+        z.knockVy += Math.sin(ang) * blastPush * factor;
+        this.damageZombie(z, blastDamage, '#E6F5F0');
+      }
+    }
+
+    // Clear incoming enemy acid globs inside radius
+    this.projectiles = this.projectiles.filter((p) => {
+      if (!p.fromEnemy) return true;
+      return Math.hypot(p.x - this.trainX, p.y) > this.steamBlastRadius;
+    });
+
+    this.emitHud();
+  }
+
+  public stepAndRender(ctx: CanvasRenderingContext2D, rawDt: number) {
+    const dt = Math.min(0.05, Math.max(0.001, rawDt));
+
+    if (this.gameState === 'PLAYING') {
+      this.updateSimulation(dt);
+    } else if (this.gameState === 'TITLE_MENU') {
+      // Gentle idle ambient steam on canvas behind title overlay
+      this.time += dt;
+      this.trainX += 42 * dt;
+      this.wheelPhase += 42 * dt * 0.05;
+      this.cameraX = this.trainX + 120;
+      this.updateChimneySmoke(dt);
+      this.updateParticles(dt);
+    }
+
+    const shakeX =
+      this.shakeMag > 0.2 ? (Math.random() - 0.5) * this.shakeMag * 2 : 0;
+    const shakeY =
+      this.shakeMag > 0.2 ? (Math.random() - 0.5) * this.shakeMag * 2 : 0;
+
+    const aimAngle = this.getAimAngle();
+
+    const renderState: RenderState = {
+      width: this.viewportW,
+      height: this.viewportH,
+      cameraX: this.cameraX,
+      cameraY: 0,
+      shakeX,
+      shakeY,
+      sectorIndex: this.getSectorIndex(),
+      time: this.time,
+      train: {
+        x: this.trainX,
+        y: 0,
+        vx: this.trainVx,
+        maxSpeed: this.getMaxForwardSpeed(),
+        wheelPhase: this.wheelPhase,
+        aimAngle,
+        recoil: this.recoil,
+        muzzleFlash: this.muzzleFlash,
+        activeWeapon: this.activeWeapon,
+        upgrades: this.upgrades,
+        hitFlash: this.hitFlash,
+        portTurretAngle: this.portTurretAngle,
+        starboardTurretAngle: this.starboardTurretAngle,
+        flakAngle: this.flakAngle,
+        portFlash: this.portFlash,
+        starboardFlash: this.starboardFlash,
+        flakFlash: this.flakFlash,
+        steamBlastTimer: this.steamBlastTimer,
+        steamBlastRadius: this.steamBlastRadius,
+      },
+      zombies: this.zombies,
+      projectiles: this.projectiles,
+      coins: this.coinsList,
+      obstacles: this.obstacles,
+      particles: this.particles,
+      decals: this.decals,
+      floatingTexts: this.floatingTexts,
+      mouseScreenX: this.mouseScreenX,
+      mouseScreenY: this.mouseScreenY,
+      reloading: this.reloading,
+      reloadProgress: this.reloading
+        ? Math.min(1, this.reloadElapsed / this.reloadTotal)
+        : 0,
+      showReticle: this.gameState === 'PLAYING',
+    };
+
+    renderGameScene(ctx, renderState);
+  }
+
+  private getMaxForwardSpeed(): number {
+    return 240 + this.upgrades.steamBoiler * 52;
+  }
+
+  private getMaxReverseSpeed(): number {
+    return 145 + this.upgrades.steamBoiler * 24;
+  }
+
+  private getSectorIndex(): number {
+    const meters = Math.floor(this.maxDistanceX / 16);
+    return Math.floor(meters / 350);
+  }
+
+  private getAimAngle(): number {
+    const gunnerWorldX = this.trainX - 35;
+    const gunnerWorldY = 0;
+    const mouseWorldX = this.mouseScreenX - this.viewportW * 0.5 + this.cameraX;
+    const mouseWorldY = this.mouseScreenY - this.viewportH * 0.5;
+    return Math.atan2(mouseWorldY - gunnerWorldY, mouseWorldX - gunnerWorldX);
+  }
+
+  private updateSimulation(dt: number) {
+    this.time += dt;
+    this.shakeMag = Math.max(0, this.shakeMag - dt * 28);
+    this.hitFlash = Math.max(0, this.hitFlash - dt * 4.5);
+    this.recoil = Math.max(0, this.recoil - dt * 8);
+    this.muzzleFlash = Math.max(0, this.muzzleFlash - dt * 16);
+    this.portFlash = Math.max(0, this.portFlash - dt * 16);
+    this.starboardFlash = Math.max(0, this.starboardFlash - dt * 16);
+    this.flakFlash = Math.max(0, this.flakFlash - dt * 14);
+    this.steamBlastTimer = Math.max(0, this.steamBlastTimer - dt);
+
+    // Recharge pressurized steam blast
+    const steamRate = 9.5 + this.upgrades.steamBoiler * 2.8;
+    this.steamCharge = Math.min(100, this.steamCharge + steamRate * dt);
+
+    if (this.bannerTimer > 0) {
+      this.bannerTimer -= dt;
+      if (this.bannerTimer <= 0) {
+        this.bannerMessage = null;
+      }
+    }
+
+    this.updateTrainMovement(dt);
+    this.updateChimneySmoke(dt);
+    this.updatePlayerWeapon(dt);
+    this.updateAutoTurrets(dt);
+    this.updateSpawning(dt);
+    this.updateObstacles();
+    this.updateProjectiles(dt);
+    this.updateZombies(dt);
+    this.updateCoins(dt);
+    this.updateParticles(dt);
+    this.updateFloatingTexts(dt);
+
+    // Sync React HUD at ~18Hz for smooth counters without excess React renders
+    this.hudSyncTimer += dt;
+    if (this.hudSyncTimer >= 0.055) {
+      this.hudSyncTimer = 0;
+      this.emitHud();
+    }
+  }
+
+  private updateTrainMovement(dt: number) {
+    const forward =
+      this.keys.has('KeyD') ||
+      this.keys.has('ArrowRight') ||
+      this.keys.has('KeyW') ||
+      this.keys.has('ArrowUp');
+    const reverse =
+      this.keys.has('KeyA') ||
+      this.keys.has('ArrowLeft') ||
+      this.keys.has('KeyS') ||
+      this.keys.has('ArrowDown');
+
+    const maxFwd = this.getMaxForwardSpeed();
+    const maxRev = this.getMaxReverseSpeed();
+    const accel = 260 + this.upgrades.steamBoiler * 58;
+    const brakeForce = 390 + this.upgrades.steamBoiler * 45;
+
+    if (forward && !reverse) {
+      this.trainVx = Math.min(maxFwd, this.trainVx + accel * dt);
+    } else if (reverse && !forward) {
+      if (this.trainVx > 12) {
+        // Active iron air-brakes when slowing down from forward travel
+        this.trainVx = Math.max(0, this.trainVx - brakeForce * dt);
+      } else {
+        this.trainVx = Math.max(-maxRev, this.trainVx - accel * 0.85 * dt);
+      }
+    } else {
+      // Natural railway rolling coast friction
+      const drag = 72;
+      if (Math.abs(this.trainVx) < drag * dt) {
+        this.trainVx = 0;
+      } else {
+        this.trainVx -= Math.sign(this.trainVx) * drag * dt;
+      }
+    }
+
+    this.throttle =
+      this.trainVx >= 0 ? this.trainVx / maxFwd : this.trainVx / maxRev;
+
+    this.trainX += this.trainVx * dt;
+    // Prevent reversing endlessly behind origin
+    if (this.trainX < -240) {
+      this.trainX = -240;
+      this.trainVx = Math.max(0, this.trainVx);
+    }
+
+    // Distance & Sector progression milestones
+    if (this.trainX > this.maxDistanceX) {
+      this.maxDistanceX = this.trainX;
+      const meters = Math.floor(this.maxDistanceX / 16);
+      if (meters >= this.nextSectorMilestone) {
+        const sIdx = this.getSectorIndex();
+        const sector = SECTORS[sIdx % SECTORS.length];
+        this.nextSectorMilestone += 350;
+        const bonus = 45 + sIdx * 15;
+        this.coins += bonus;
+        this.score += bonus * 5;
+        soundEngine.playUpgrade();
+        this.showBanner(
+          `Entered Sector ${sIdx + 1}: ${sector.name} (+${bonus} Coins)`,
+          3.2
+        );
+      }
+    }
+
+    // Wheel coupling rod animation & rhythmic steam chug sound
+    const deltaDist = Math.abs(this.trainVx * dt);
+    this.wheelPhase += this.trainVx * dt * 0.055;
+    if (Math.abs(this.trainVx) > 22) {
+      this.chugAccum += deltaDist;
+      if (this.chugAccum >= 68) {
+        this.chugAccum -= 68;
+        soundEngine.playChug(Math.min(1, Math.abs(this.trainVx) / maxFwd));
+      }
+    }
+
+    // Smooth predictive camera framing: train sits left-of-center when pushing right
+    const leadOffset = Math.max(
+      -90,
+      Math.min(220, 140 + (this.trainVx / maxFwd) * 95)
+    );
+    const targetCamX = this.trainX + leadOffset;
+    this.cameraX += (targetCamX - this.cameraX) * Math.min(1, dt * 4.2);
+  }
+
+  private updateChimneySmoke(dt: number) {
+    const speedRatio = Math.min(1, Math.abs(this.trainVx) / 240);
+    const rate = 0.095 - speedRatio * 0.055;
+    this.smokeTimer -= dt;
+    if (this.smokeTimer <= 0) {
+      this.smokeTimer = Math.max(0.035, rate);
+      const chimneyX = this.trainX + 58;
+      this.particles.push({
+        x: chimneyX + (Math.random() - 0.5) * 4,
+        y: (Math.random() - 0.5) * 4,
+        vx: -30 - speedRatio * 55 + (Math.random() - 0.5) * 18,
+        vy: -18 - Math.random() * 24,
+        size: 7 + speedRatio * 4,
+        endSize: 28 + speedRatio * 18,
+        color: Math.random() < 0.25 ? '#484542' : '#252321',
+        alpha: 0.62,
+        life: 0.95 + Math.random() * 0.45,
+        maxLife: 1.4,
+        kind: 'smoke',
+        rot: 0,
+        vrot: 0,
+      });
+
+      // Occasional glowing coal ember sparks from chimney
+      if (Math.random() < 0.32 + this.upgrades.steamBoiler * 0.08) {
+        this.particles.push({
+          x: chimneyX,
+          y: 0,
+          vx: -45 - speedRatio * 65 + (Math.random() - 0.5) * 30,
+          vy: (Math.random() - 0.5) * 45,
+          size: 2.4,
+          endSize: 0.6,
+          color: '#FF9E30',
+          alpha: 0.95,
+          life: 0.45 + Math.random() * 0.35,
+          maxLife: 0.8,
+          kind: 'spark',
+          rot: 0,
+          vrot: 0,
+        });
+      }
+    }
+  }
+
+  private startReload() {
+    const wState = this.weapons[this.activeWeapon];
+    const stats = getWeaponStats(this.activeWeapon, wState.level);
+    if (this.reloading || wState.ammo >= stats.magSize) return;
+    this.reloading = true;
+    this.reloadElapsed = 0;
+    this.reloadTotal = stats.reloadMs / 1000;
+    soundEngine.playReload();
+  }
+
+  private updatePlayerWeapon(dt: number) {
+    this.fireCooldown = Math.max(0, this.fireCooldown - dt);
+
+    if (this.reloading) {
+      this.reloadElapsed += dt;
+      if (this.reloadElapsed >= this.reloadTotal) {
+        const wState = this.weapons[this.activeWeapon];
+        wState.ammo = getWeaponStats(this.activeWeapon, wState.level).magSize;
+        this.reloading = false;
+        this.reloadElapsed = 0;
+        soundEngine.playReload();
+        this.emitHud();
+      }
+      return;
+    }
+
+    if (this.mouseDown && this.fireCooldown <= 0) {
+      this.fireActiveWeapon();
+    }
+  }
+
+  private fireActiveWeapon() {
+    const id = this.activeWeapon;
+    const wState = this.weapons[id];
+    const stats = getWeaponStats(id, wState.level);
+
+    if (wState.ammo <= 0) {
+      this.startReload();
+      return;
+    }
+
+    wState.ammo -= 1;
+    this.fireCooldown = stats.fireIntervalMs / 1000;
+    this.recoil = Math.min(1.2, this.recoil + (id === 'shotgun' || id === 'launcher' ? 0.95 : 0.45));
+    this.muzzleFlash = 1;
+
+    const aim = this.getAimAngle();
+    const muzzleDist = id === 'rifle' ? 32 : 24;
+    const startX = this.trainX - 35 + Math.cos(aim) * muzzleDist;
+    const startY = Math.sin(aim) * muzzleDist;
+
+    for (let i = 0; i < stats.pellets; i++) {
+      const spread = (Math.random() - 0.5) * stats.spreadRad;
+      const a = aim + spread;
+      this.projectiles.push({
+        x: startX,
+        y: startY,
+        vx: Math.cos(a) * stats.projectileSpeed + this.trainVx * 0.12,
+        vy: Math.sin(a) * stats.projectileSpeed,
+        fromEnemy: false,
+        color: stats.color,
+        radius: id === 'launcher' ? 6 : id === 'shotgun' ? 2.6 : 3.2,
+        isExplosive: stats.explosiveRadius > 0,
+        isPiercing: stats.pierce > 1,
+        isFlak: false,
+        life: id === 'shotgun' ? 0.52 : 1.15,
+        damage: stats.damage,
+        pierceLeft: stats.pierce,
+        hitIds: new Set<number>(),
+        explosiveRadius: stats.explosiveRadius,
+        knockback: stats.knockback,
+      });
+    }
+
+    // Eject spinning brass shell casing from cab hatch
+    const ejectAngle = aim + Math.PI * 0.55 + (Math.random() - 0.5) * 0.4;
+    this.particles.push({
+      x: this.trainX - 35,
+      y: 0,
+      vx: Math.cos(ejectAngle) * (55 + Math.random() * 45),
+      vy: Math.sin(ejectAngle) * (55 + Math.random() * 45),
+      size: 4,
+      endSize: 4,
+      color: '#E6B84C',
+      alpha: 0.95,
+      life: 0.55,
+      maxLife: 0.55,
+      kind: 'shell',
+      rot: Math.random() * Math.PI,
+      vrot: (Math.random() - 0.5) * 18,
+    });
+
+    soundEngine.playWeaponFire(id);
+    if (id === 'shotgun' || id === 'launcher' || id === 'rifle') {
+      this.shakeMag = Math.max(this.shakeMag, id === 'launcher' ? 5.5 : 3.2);
+    }
+
+    if (wState.ammo <= 0) {
+      this.startReload();
+    }
+  }
+
+  private updateAutoTurrets(dt: number) {
+    const tankLvl = this.upgrades.tankTurrets;
+    if (tankLvl >= 1) {
+      this.portCooldown = Math.max(0, this.portCooldown - dt);
+      const portX = this.trainX + 12;
+      const portY = -23;
+      const range = 340 + tankLvl * 42;
+      const target = this.findNearestZombie(portX, portY, range, 'top');
+      if (target) {
+        const desired = Math.atan2(target.y - portY, target.x - portX);
+        this.portTurretAngle = lerpAngle(this.portTurretAngle, desired, dt * 11);
+        if (this.portCooldown <= 0 && Math.abs(angleDiff(this.portTurretAngle, desired)) < 0.35) {
+          this.fireSideTurret(portX, portY, this.portTurretAngle, tankLvl, true);
+          this.portCooldown = Math.max(0.11, 0.34 - tankLvl * 0.055);
+        }
+      }
+    }
+
+    if (tankLvl >= 2) {
+      this.starboardCooldown = Math.max(0, this.starboardCooldown - dt);
+      const sbX = this.trainX + 12;
+      const sbY = 23;
+      const range = 340 + tankLvl * 42;
+      const target = this.findNearestZombie(sbX, sbY, range, 'bottom');
+      if (target) {
+        const desired = Math.atan2(target.y - sbY, target.x - sbX);
+        this.starboardTurretAngle = lerpAngle(this.starboardTurretAngle, desired, dt * 11);
+        if (
+          this.starboardCooldown <= 0 &&
+          Math.abs(angleDiff(this.starboardTurretAngle, desired)) < 0.35
+        ) {
+          this.fireSideTurret(sbX, sbY, this.starboardTurretAngle, tankLvl, false);
+          this.starboardCooldown = Math.max(0.11, 0.34 - tankLvl * 0.055);
+        }
+      }
+    }
+
+    const flakLvl = this.upgrades.cabFlak;
+    if (flakLvl >= 1) {
+      this.flakCooldown = Math.max(0, this.flakCooldown - dt);
+      const fx = this.trainX - 63;
+      const fy = 0;
+      const range = 470 + flakLvl * 48;
+      const target = this.findPriorityFlakTarget(fx, fy, range);
+      if (target) {
+        const desired = Math.atan2(target.y - fy, target.x - fx);
+        this.flakAngle = lerpAngle(this.flakAngle, desired, dt * 7);
+        if (this.flakCooldown <= 0 && Math.abs(angleDiff(this.flakAngle, desired)) < 0.28) {
+          this.flakCooldown = Math.max(0.65, 1.55 - flakLvl * 0.22);
+          this.flakFlash = 1;
+          this.projectiles.push({
+            x: fx + Math.cos(this.flakAngle) * 24,
+            y: fy + Math.sin(this.flakAngle) * 24,
+            vx: Math.cos(this.flakAngle) * 690,
+            vy: Math.sin(this.flakAngle) * 690,
+            fromEnemy: false,
+            color: '#FF8C3B',
+            radius: 5.5,
+            isExplosive: true,
+            isPiercing: false,
+            isFlak: true,
+            life: 1.1,
+            damage: 45 + flakLvl * 28,
+            pierceLeft: 1,
+            hitIds: new Set<number>(),
+            explosiveRadius: 85 + flakLvl * 14,
+            knockback: 240,
+          });
+          soundEngine.playTurretShot(true);
+        }
+      }
+    }
+  }
+
+  private fireSideTurret(
+    x: number,
+    y: number,
+    angle: number,
+    level: number,
+    isPort: boolean
+  ) {
+    if (isPort) this.portFlash = 1;
+    else this.starboardFlash = 1;
+
+    const spread = (Math.random() - 0.5) * 0.08;
+    const a = angle + spread;
+    this.projectiles.push({
+      x: x + Math.cos(a) * 16,
+      y: y + Math.sin(a) * 16,
+      vx: Math.cos(a) * 920,
+      vy: Math.sin(a) * 920,
+      fromEnemy: false,
+      color: level >= 4 ? '#9BE5FF' : '#F7C95C',
+      radius: 2.6,
+      isExplosive: false,
+      isPiercing: level >= 4,
+      isFlak: false,
+      life: 0.72,
+      damage: 13 + level * 6,
+      pierceLeft: level >= 4 ? 2 : 1,
+      hitIds: new Set<number>(),
+      explosiveRadius: 0,
+      knockback: 55,
+    });
+    soundEngine.playTurretShot(false);
+  }
+
+  private findNearestZombie(
+    x: number,
+    y: number,
+    range: number,
+    preferSide: 'top' | 'bottom'
+  ): ZombieEntity | null {
+    let best: ZombieEntity | null = null;
+    let bestScore = Infinity;
+    for (const z of this.zombies) {
+      const d = Math.hypot(z.x - x, z.y - y);
+      if (d > range) continue;
+      // Gently favor zombies on the turret's own flank
+      const sidePenalty =
+        (preferSide === 'top' && z.y > 40) ||
+        (preferSide === 'bottom' && z.y < -40)
+          ? 120
+          : 0;
+      const score = d + sidePenalty;
+      if (score < bestScore) {
+        bestScore = score;
+        best = z;
+      }
+    }
+    return best;
+  }
+
+  private findPriorityFlakTarget(
+    x: number,
+    y: number,
+    range: number
+  ): ZombieEntity | null {
+    let best: ZombieEntity | null = null;
+    let bestPriority = -Infinity;
+    for (const z of this.zombies) {
+      const d = Math.hypot(z.x - x, z.y - y);
+      if (d > range) continue;
+      const weight =
+        z.kind === 'boss'
+          ? 1000
+          : z.kind === 'brute'
+            ? 500
+            : z.kind === 'spitter'
+              ? 350
+              : 100;
+      const p = weight - d * 0.4;
+      if (p > bestPriority) {
+        bestPriority = p;
+        best = z;
+      }
+    }
+    return best;
+  }
+
+  private updateSpawning(dt: number) {
+    this.waveTimer += dt;
+    const waveThresholdKills = 12 + this.wave * 7;
+    if (this.waveKills >= waveThresholdKills || this.waveTimer >= 42) {
+      this.wave += 1;
+      this.waveTimer = 0;
+      this.waveKills = 0;
+      this.showBanner(`Wave ${this.wave} Approaching`, 2.4);
+    }
+
+    // Spawn Track Boss every 3rd wave
+    if (this.wave % 3 === 0 && this.bossSpawnedForWave !== this.wave) {
+      this.bossSpawnedForWave = this.wave;
+      this.spawnZombie('boss');
+      this.showBanner('Warning: Rail Goliath Ahead on the Track', 3.4);
+    }
+
+    // Track obstacles (Barricades & Supply Crates) ahead of locomotive
+    if (this.trainX + this.viewportW * 0.85 > this.nextObstacleX) {
+      const hp = 85 + this.wave * 26;
+      this.obstacles.push({
+        id: this.nextEntityId++,
+        kind: 'barricade',
+        x: this.nextObstacleX,
+        y: 0,
+        width: 28,
+        height: 82,
+        hp,
+        maxHp: hp,
+        hitFlash: 0,
+        coinBonus: 18 + this.wave * 4,
+      });
+      this.nextObstacleX += 820 + Math.random() * 480;
+    }
+
+    if (this.trainX + this.viewportW * 0.85 > this.nextCrateX) {
+      const side = Math.random() < 0.5 ? -1 : 1;
+      const hp = 40 + this.wave * 8;
+      this.obstacles.push({
+        id: this.nextEntityId++,
+        kind: 'crate',
+        x: this.nextCrateX,
+        y: side * (78 + Math.random() * 55),
+        width: 30,
+        height: 30,
+        hp,
+        maxHp: hp,
+        hitFlash: 0,
+        coinBonus: 26 + this.wave * 6,
+      });
+      this.nextCrateX += 540 + Math.random() * 340;
+    }
+
+    // Zombie horde spawning
+    const maxZombies = Math.min(48, 13 + this.wave * 4);
+    this.spawnTimer -= dt;
+    if (this.spawnTimer <= 0 && this.zombies.length < maxZombies) {
+      const baseInterval = Math.max(0.32, 1.38 - this.wave * 0.1);
+      this.spawnTimer = baseInterval * (0.7 + Math.random() * 0.55);
+
+      const packSize = this.wave >= 4 && Math.random() < 0.35 ? 2 : 1;
+      for (let p = 0; p < packSize; p++) {
+        this.spawnZombie(this.pickZombieKind());
+      }
+    }
+  }
+
+  private pickZombieKind(): ZombieKind {
+    const r = Math.random();
+    if (this.wave >= 4 && r < 0.13) return 'brute';
+    if (this.wave >= 3 && r < 0.28) return 'spitter';
+    if (this.wave >= 2 && r < 0.52) return 'runner';
+    return 'shambler';
+  }
+
+  private spawnZombie(kind: ZombieKind) {
+    const halfW = this.viewportW * 0.58;
+    const halfH = this.viewportH * 0.58;
+    let x = this.cameraX;
+    let y = 0;
+
+    if (kind === 'boss') {
+      x = this.cameraX + halfW + 70;
+      y = (Math.random() - 0.5) * 40;
+    } else {
+      const edge = Math.random();
+      if (edge < 0.45) {
+        // Ahead down the wasteland
+        x = this.cameraX + halfW + 30 + Math.random() * 90;
+        y = (Math.random() - 0.5) * halfH * 1.65;
+      } else if (edge < 0.72) {
+        // Upper treeline flank
+        x = this.cameraX + (Math.random() - 0.35) * halfW * 1.8;
+        y = -halfH - 28;
+      } else if (edge < 0.94) {
+        // Lower wasteland flank
+        x = this.cameraX + (Math.random() - 0.35) * halfW * 1.8;
+        y = halfH + 28;
+      } else {
+        // Rear pursuer
+        x = this.cameraX - halfW - 30;
+        y = (Math.random() - 0.5) * halfH * 1.4;
+      }
+    }
+
+    const waveScale = 1 + (this.wave - 1) * 0.16;
+    let radius = 14;
+    let hp = Math.round(38 * waveScale);
+    let speed = 64 + Math.random() * 18 + this.wave * 2;
+    let damage = 8 + Math.floor(this.wave * 1.2);
+    let coinValue = 6;
+
+    if (kind === 'runner') {
+      radius = 12;
+      hp = Math.round(28 * waveScale);
+      speed = 132 + Math.random() * 24 + this.wave * 3;
+      damage = 7 + Math.floor(this.wave * 1.1);
+      coinValue = 9;
+    } else if (kind === 'spitter') {
+      radius = 15;
+      hp = Math.round(46 * waveScale);
+      speed = 68 + this.wave * 1.5;
+      damage = 11 + Math.floor(this.wave * 1.5);
+      coinValue = 15;
+    } else if (kind === 'brute') {
+      radius = 22;
+      hp = Math.round(165 * waveScale);
+      speed = 48 + this.wave * 1.5;
+      damage = 20 + Math.floor(this.wave * 2.4);
+      coinValue = 32;
+    } else if (kind === 'boss') {
+      radius = 34;
+      hp = Math.round(780 * waveScale);
+      speed = 56 + this.wave * 1.6;
+      damage = 30 + Math.floor(this.wave * 3);
+      coinValue = 130;
+    }
+
+    this.zombies.push({
+      id: this.nextEntityId++,
+      kind,
+      x,
+      y,
+      radius,
+      angle: Math.atan2(-y, this.trainX - x),
+      hp,
+      maxHp: hp,
+      walkPhase: Math.random() * Math.PI * 2,
+      hitFlash: 0,
+      attackSwing: 0,
+      vx: 0,
+      vy: 0,
+      speed,
+      damage,
+      coinValue,
+      attackCooldown: 0.4,
+      spitCooldown: 1.5 + Math.random() * 1.5,
+      knockVx: 0,
+      knockVy: 0,
+    });
+  }
+
+  private updateObstacles() {
+    const plowReach = this.upgrades.ramPlow > 0 ? 105 + this.upgrades.ramPlow * 6 : 84;
+
+    for (let i = this.obstacles.length - 1; i >= 0; i--) {
+      const obs = this.obstacles[i];
+      obs.hitFlash = Math.max(0, obs.hitFlash - 0.14);
+
+      // Cull far behind camera
+      if (obs.x < this.cameraX - this.viewportW * 1.4) {
+        this.obstacles.splice(i, 1);
+        continue;
+      }
+
+      if (obs.kind === 'barricade') {
+        // Check train front ramming barricade
+        const frontX = this.trainX + plowReach;
+        if (
+          frontX >= obs.x - obs.width / 2 &&
+          this.trainX - 80 <= obs.x + obs.width / 2
+        ) {
+          const speed = Math.abs(this.trainVx);
+          if (this.trainVx > 20) {
+            const ramDmg =
+              (35 + this.upgrades.ramPlow * 55) * Math.max(0.5, speed / 150);
+            obs.hp -= ramDmg;
+            obs.hitFlash = 1;
+            soundEngine.playRamCrush();
+            this.shakeMag = Math.max(this.shakeMag, 8);
+
+            // Hull takes reduced collision damage based on Ram Plow level
+            const selfDmg = Math.max(
+              3,
+              Math.round(16 * (1 - this.upgrades.ramPlow * 0.2))
+            );
+            this.damageTrain(selfDmg);
+
+            if (obs.hp <= 0) {
+              this.destroyObstacle(i);
+              // Slight slowdown plowing through
+              this.trainVx *= 0.65 + this.upgrades.ramPlow * 0.06;
+            } else {
+              // Bounce locomotive slightly back if barricade holds
+              this.trainX = obs.x - obs.width / 2 - plowReach - 2;
+              this.trainVx = -45;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private destroyObstacle(index: number) {
+    const obs = this.obstacles[index];
+    this.obstacles.splice(index, 1);
+
+    for (let k = 0; k < 14; k++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 60 + Math.random() * 170;
+      this.particles.push({
+        x: obs.x + (Math.random() - 0.5) * 20,
+        y: obs.y + (Math.random() - 0.5) * 30,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        size: 5 + Math.random() * 6,
+        endSize: 2,
+        color: obs.kind === 'crate' ? '#E89020' : '#6A513D',
+        alpha: 0.95,
+        life: 0.45 + Math.random() * 0.3,
+        maxLife: 0.75,
+        kind: 'debris',
+        rot: Math.random() * Math.PI,
+        vrot: (Math.random() - 0.5) * 12,
+      });
+    }
+
+    this.dropCoins(obs.x, obs.y, obs.coinBonus);
+    if (obs.kind === 'crate') {
+      const heal = 18;
+      this.hp = Math.min(this.maxHp, this.hp + heal);
+      this.spawnFloatingText(obs.x, obs.y - 18, `+${heal} HULL`, '#6BE694', 1);
+    }
+    this.score += obs.coinBonus * 4;
+  }
+
+  private updateProjectiles(dt: number) {
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.life -= dt;
+
+      if (p.isExplosive && Math.random() < 0.6) {
+        this.particles.push({
+          x: p.x,
+          y: p.y,
+          vx: (Math.random() - 0.5) * 20,
+          vy: (Math.random() - 0.5) * 20,
+          size: 4,
+          endSize: 12,
+          color: '#524D48',
+          alpha: 0.45,
+          life: 0.25,
+          maxLife: 0.25,
+          kind: 'smoke',
+          rot: 0,
+          vrot: 0,
+        });
+      }
+
+      if (p.life <= 0) {
+        if (p.isExplosive && !p.fromEnemy) {
+          this.detonateExplosion(p.x, p.y, p.explosiveRadius, p.damage, p.knockback);
+        }
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+
+      if (p.fromEnemy) {
+        // Acid glob vs E2 Locomotive AABB
+        if (
+          p.x >= this.trainX - 80 &&
+          p.x <= this.trainX + 82 &&
+          Math.abs(p.y) <= 36
+        ) {
+          this.damageTrain(p.damage);
+          for (let s = 0; s < 8; s++) {
+            const a = Math.random() * Math.PI * 2;
+            this.particles.push({
+              x: p.x,
+              y: p.y,
+              vx: Math.cos(a) * 90,
+              vy: Math.sin(a) * 90,
+              size: 4,
+              endSize: 1,
+              color: '#A8F244',
+              alpha: 0.9,
+              life: 0.3,
+              maxLife: 0.3,
+              kind: 'blood',
+              rot: 0,
+              vrot: 0,
+            });
+          }
+          this.projectiles.splice(i, 1);
+        }
+        continue;
+      }
+
+      // Player / Turret projectile vs Obstacles
+      let consumed = false;
+      for (let oi = this.obstacles.length - 1; oi >= 0; oi--) {
+        const obs = this.obstacles[oi];
+        if (
+          Math.abs(p.x - obs.x) <= obs.width / 2 + p.radius &&
+          Math.abs(p.y - obs.y) <= obs.height / 2 + p.radius
+        ) {
+          if (p.isExplosive) {
+            this.detonateExplosion(p.x, p.y, p.explosiveRadius, p.damage, p.knockback);
+          } else {
+            obs.hp -= p.damage;
+            obs.hitFlash = 1;
+            if (obs.hp <= 0) this.destroyObstacle(oi);
+          }
+          consumed = true;
+          break;
+        }
+      }
+      if (consumed) {
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+
+      // Player / Turret projectile vs Zombies
+      for (let zi = this.zombies.length - 1; zi >= 0; zi--) {
+        const z = this.zombies[zi];
+        if (p.hitIds.has(z.id)) continue;
+        const dx = p.x - z.x;
+        const dy = p.y - z.y;
+        const hitR = z.radius + p.radius + 2;
+        if (dx * dx + dy * dy <= hitR * hitR) {
+          p.hitIds.add(z.id);
+
+          if (p.isExplosive) {
+            this.detonateExplosion(p.x, p.y, p.explosiveRadius, p.damage, p.knockback);
+            consumed = true;
+            break;
+          } else {
+            const ang = Math.atan2(p.vy, p.vx);
+            const kbScale = z.kind === 'boss' ? 0.15 : z.kind === 'brute' ? 0.45 : 1;
+            z.knockVx += Math.cos(ang) * p.knockback * kbScale;
+            z.knockVy += Math.sin(ang) * p.knockback * kbScale;
+            this.damageZombie(z, p.damage, p.color);
+            p.pierceLeft -= 1;
+            if (p.pierceLeft <= 0) {
+              consumed = true;
+              break;
+            }
+          }
+        }
+      }
+
+      if (consumed) {
+        this.projectiles.splice(i, 1);
+      }
+    }
+  }
+
+  private detonateExplosion(
+    x: number,
+    y: number,
+    radius: number,
+    damage: number,
+    knockback: number
+  ) {
+    soundEngine.playExplosion();
+    this.shakeMag = Math.max(this.shakeMag, 8.5);
+
+    this.addDecal(x, y, radius * 0.48, 'scorch');
+
+    // Expanding shockwave ring
+    this.particles.push({
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      size: 12,
+      endSize: radius,
+      color: '#FF9A3C',
+      alpha: 0.9,
+      life: 0.34,
+      maxLife: 0.34,
+      kind: 'ring',
+      rot: 0,
+      vrot: 0,
+    });
+
+    // Fireball & soot cloud
+    for (let k = 0; k < 22; k++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 40 + Math.random() * 210;
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        size: 8 + Math.random() * 10,
+        endSize: 2,
+        color: k % 3 === 0 ? '#FFF0B8' : k % 2 === 0 ? '#FF7526' : '#332E2A',
+        alpha: 0.92,
+        life: 0.28 + Math.random() * 0.35,
+        maxLife: 0.63,
+        kind: 'spark',
+        rot: 0,
+        vrot: 0,
+      });
+    }
+
+    // AoE damage to zombies
+    for (let zi = this.zombies.length - 1; zi >= 0; zi--) {
+      const z = this.zombies[zi];
+      const dx = z.x - x;
+      const dy = z.y - y;
+      const dist = Math.hypot(dx, dy);
+      if (dist <= radius + z.radius) {
+        const falloff = Math.max(0.45, 1 - dist / (radius + z.radius + 20));
+        const ang = Math.atan2(dy, dx || 1);
+        const kbScale = z.kind === 'boss' ? 0.2 : 1;
+        z.knockVx += Math.cos(ang) * knockback * falloff * kbScale;
+        z.knockVy += Math.sin(ang) * knockback * falloff * kbScale;
+        this.damageZombie(z, Math.round(damage * falloff), '#FF9A3C');
+      }
+    }
+
+    // AoE damage to nearby obstacles
+    for (let oi = this.obstacles.length - 1; oi >= 0; oi--) {
+      const obs = this.obstacles[oi];
+      if (Math.hypot(obs.x - x, obs.y - y) <= radius + 34) {
+        obs.hp -= damage;
+        obs.hitFlash = 1;
+        if (obs.hp <= 0) this.destroyObstacle(oi);
+      }
+    }
+  }
+
+  private updateZombies(dt: number) {
+    const trainMinX = this.trainX - 82;
+    const trainMaxX =
+      this.trainX + (this.upgrades.ramPlow > 0 ? 102 + this.upgrades.ramPlow * 5 : 83);
+    const trainHalfH = 35;
+
+    for (let i = this.zombies.length - 1; i >= 0; i--) {
+      const z = this.zombies[i];
+      z.hitFlash = Math.max(0, z.hitFlash - dt * 6);
+      z.attackSwing = Math.max(0, z.attackSwing - dt * 4);
+      z.attackCooldown = Math.max(0, z.attackCooldown - dt);
+      z.spitCooldown = Math.max(0, z.spitCooldown - dt);
+
+      // Cull zombies hopelessly far away (unless Boss, which teleports ahead!)
+      const distFromCam = Math.hypot(z.x - this.cameraX, z.y);
+      if (distFromCam > this.viewportW * 1.45) {
+        if (z.kind === 'boss') {
+          z.x = this.cameraX + this.viewportW * 0.6;
+          z.y = 0;
+        } else {
+          this.zombies.splice(i, 1);
+          continue;
+        }
+      }
+
+      // Target nearest point on the E2 locomotive hull
+      const targetX = Math.max(trainMinX + 10, Math.min(trainMaxX - 10, z.x));
+      const targetY = Math.max(-trainHalfH + 6, Math.min(trainHalfH - 6, z.y));
+      const dx = targetX - z.x;
+      const dy = targetY - z.y;
+      const dist = Math.hypot(dx, dy);
+      z.angle = Math.atan2(dy, dx);
+
+      // Bile Spitter stops at medium distance and launches acid glob
+      if (z.kind === 'spitter' && dist < 310 && dist > 130) {
+        z.vx *= 0.85;
+        z.vy *= 0.85;
+        if (z.spitCooldown <= 0) {
+          z.spitCooldown = 2.4;
+          const aimX = this.trainX + this.trainVx * 0.22 - z.x;
+          const aimY = -z.y;
+          const a = Math.atan2(aimY, aimX);
+          this.projectiles.push({
+            x: z.x + Math.cos(a) * z.radius,
+            y: z.y + Math.sin(a) * z.radius,
+            vx: Math.cos(a) * 340,
+            vy: Math.sin(a) * 340,
+            fromEnemy: true,
+            color: '#A8F244',
+            radius: 6,
+            isExplosive: false,
+            isPiercing: false,
+            isFlak: false,
+            life: 1.5,
+            damage: z.damage,
+            pierceLeft: 1,
+            hitIds: new Set<number>(),
+            explosiveRadius: 0,
+            knockback: 0,
+          });
+        }
+      } else if (dist > 1) {
+        z.vx = (dx / dist) * z.speed;
+        z.vy = (dy / dist) * z.speed;
+        z.walkPhase += dt * (z.kind === 'runner' ? 14 : 7.5);
+      }
+
+      // Apply knockback decay
+      z.x += (z.vx + z.knockVx) * dt;
+      z.y += (z.vy + z.knockVy) * dt;
+      z.knockVx *= Math.pow(0.06, dt);
+      z.knockVy *= Math.pow(0.06, dt);
+
+      // Soft separation between neighboring zombies
+      for (let j = i - 1; j >= 0 && j > i - 10; j--) {
+        const other = this.zombies[j];
+        const sx = z.x - other.x;
+        const sy = z.y - other.y;
+        const minD = z.radius + other.radius;
+        const dSq = sx * sx + sy * sy;
+        if (dSq > 0.01 && dSq < minD * minD) {
+          const d = Math.sqrt(dSq);
+          const push = (minD - d) * 0.35;
+          const nx = sx / d;
+          const ny = sy / d;
+          z.x += nx * push;
+          z.y += ny * push;
+          other.x -= nx * push;
+          other.y -= ny * push;
+        }
+      }
+
+      // Collision between Zombie & E2 Locomotive Hull
+      const clampedX = Math.max(trainMinX, Math.min(trainMaxX, z.x));
+      const clampedY = Math.max(-trainHalfH, Math.min(trainHalfH, z.y));
+      const cdx = z.x - clampedX;
+      const cdy = z.y - clampedY;
+      const cDist = Math.hypot(cdx, cdy);
+
+      if (cDist < z.radius) {
+        // Push zombie cleanly outside locomotive boundary
+        const nx = cDist > 0.001 ? cdx / cDist : z.x >= this.trainX ? 1 : -1;
+        const ny = cDist > 0.001 ? cdy / cDist : z.y >= 0 ? 1 : -1;
+        z.x = clampedX + nx * (z.radius + 1);
+        z.y = clampedY + ny * (z.radius + 1);
+
+        // Front Ram Plow / Train momentum crush check!
+        const hittingFront = z.x > this.trainX + 62 && this.trainVx > 75;
+        const hittingRear = z.x < this.trainX - 66 && this.trainVx < -65;
+
+        if (hittingFront || hittingRear) {
+          const speedFactor = Math.abs(this.trainVx) / 150;
+          const ramBase = hittingFront
+            ? 28 + this.upgrades.ramPlow * 46
+            : 22;
+          const ramDamage = Math.round(ramBase * speedFactor);
+          z.knockVx += Math.sign(this.trainVx) * (320 + this.upgrades.ramPlow * 85);
+          z.knockVy += (z.y >= 0 ? 1 : -1) * (150 + Math.random() * 90);
+          soundEngine.playRamCrush();
+          this.shakeMag = Math.max(this.shakeMag, 4.5);
+          this.damageZombie(z, ramDamage, '#FFAE42', hittingFront && this.upgrades.ramPlow > 0 ? 'RAM!' : undefined);
+
+          // Reduced collision recoil damage to train if armored with Ram Plow
+          if (z.attackCooldown <= 0) {
+            z.attackCooldown = 0.65;
+            const reduction = hittingFront ? this.upgrades.ramPlow * 0.18 : 0;
+            const selfDmg = Math.max(1, Math.round(z.damage * 0.45 * (1 - reduction)));
+            this.damageTrain(selfDmg);
+          }
+        } else if (z.attackCooldown <= 0) {
+          // Zombie claws at the locomotive side tanks / cab
+          z.attackCooldown = 0.95;
+          z.attackSwing = 1;
+          const armorReduction = this.upgrades.boilerArmor * 0.08;
+          const dmg = Math.max(2, Math.round(z.damage * (1 - armorReduction)));
+          this.damageTrain(dmg);
+        }
+      }
+    }
+  }
+
+  private damageZombie(
+    z: ZombieEntity,
+    amount: number,
+    sparkColor: string,
+    labelOverride?: string
+  ) {
+    z.hp -= amount;
+    z.hitFlash = 1;
+
+    // Hit particles
+    for (let k = 0; k < 5; k++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 45 + Math.random() * 110;
+      this.particles.push({
+        x: z.x,
+        y: z.y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        size: 3.2,
+        endSize: 0.8,
+        color: k === 0 ? sparkColor : '#4F633F',
+        alpha: 0.9,
+        life: 0.22 + Math.random() * 0.16,
+        maxLife: 0.38,
+        kind: 'blood',
+        rot: 0,
+        vrot: 0,
+      });
+    }
+
+    if (labelOverride) {
+      this.spawnFloatingText(z.x, z.y - z.radius - 10, labelOverride, '#FFBE55', 1.05);
+    }
+
+    if (z.hp <= 0) {
+      const idx = this.zombies.indexOf(z);
+      if (idx !== -1) {
+        this.zombies.splice(idx, 1);
+      }
+      this.kills += 1;
+      this.waveKills += 1;
+      this.score += z.coinValue * 10;
+      this.saveHighScore();
+      this.addDecal(z.x, z.y, z.radius * 1.15, 'ichor');
+      this.dropCoins(z.x, z.y, z.coinValue);
+
+      // Death splatter burst
+      for (let k = 0; k < (z.kind === 'boss' ? 32 : 10); k++) {
+        const a = Math.random() * Math.PI * 2;
+        const spd = 40 + Math.random() * (z.kind === 'boss' ? 240 : 140);
+        this.particles.push({
+          x: z.x,
+          y: z.y,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd,
+          size: z.kind === 'boss' ? 7 : 4,
+          endSize: 1.5,
+          color: k % 2 === 0 ? '#4D633E' : '#2D3A24',
+          alpha: 0.85,
+          life: 0.35 + Math.random() * 0.25,
+          maxLife: 0.6,
+          kind: 'blood',
+          rot: 0,
+          vrot: 0,
+        });
+      }
+
+      if (z.kind === 'boss') {
+        soundEngine.playExplosion();
+        this.shakeMag = 14;
+        this.showBanner(`Rail Goliath Defeated! +${z.coinValue} Coins`, 3.2);
+      }
+    }
+  }
+
+  private damageTrain(amount: number) {
+    if (this.gameState !== 'PLAYING') return;
+    this.hp = Math.max(0, this.hp - amount);
+    this.hitFlash = 1;
+    this.shakeMag = Math.max(this.shakeMag, 4.5);
+    soundEngine.playHullHit();
+
+    if (this.hp <= 0) {
+      this.saveHighScore();
+      soundEngine.playExplosion();
+      this.setGameState('GAME_OVER');
+    }
+  }
+
+  private dropCoins(x: number, y: number, totalValue: number) {
+    const pieces = totalValue >= 80 ? 8 : totalValue >= 25 ? 3 : totalValue >= 12 ? 2 : 1;
+    const each = Math.ceil(totalValue / pieces);
+    for (let i = 0; i < pieces; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const d = pieces > 1 ? 8 + Math.random() * 18 : 0;
+      this.coinsList.push({
+        x: x + Math.cos(a) * d,
+        y: y + Math.sin(a) * d,
+        value: each,
+        bobPhase: Math.random() * Math.PI * 2,
+        age: 0,
+      });
+    }
+  }
+
+  private updateCoins(dt: number) {
+    for (let i = this.coinsList.length - 1; i >= 0; i--) {
+      const c = this.coinsList[i];
+      c.age += dt;
+      const dx = this.trainX - c.x;
+      const dy = -c.y;
+      const dist = Math.hypot(dx, dy);
+
+      // Coins magnetize smoothly into the E2 locomotive (near train immediately, or after 0.65s from anywhere)
+      if (dist < 260 || c.age > 0.65) {
+        const pull = 340 + c.age * 420;
+        const nx = dx / (dist || 1);
+        const ny = dy / (dist || 1);
+        c.x += nx * pull * dt;
+        c.y += ny * pull * dt;
+      }
+
+      if (dist < 46) {
+        this.coins += c.value;
+        this.coinsList.splice(i, 1);
+        soundEngine.playCoinPickup();
+        this.spawnFloatingText(
+          this.trainX + (Math.random() - 0.5) * 40,
+          -34,
+          `+${c.value}`,
+          '#F7C95C',
+          0.95
+        );
+      }
+    }
+  }
+
+  private addDecal(
+    x: number,
+    y: number,
+    radius: number,
+    kind: 'ichor' | 'scorch'
+  ) {
+    this.decals.push({
+      x,
+      y,
+      radius,
+      kind,
+      alpha: kind === 'scorch' ? 0.55 : 0.45,
+      seed: Math.random(),
+    });
+    if (this.decals.length > 75) {
+      this.decals.shift();
+    }
+  }
+
+  private spawnFloatingText(
+    x: number,
+    y: number,
+    text: string,
+    color: string,
+    scale = 1
+  ) {
+    this.floatingTexts.push({
+      x,
+      y,
+      text,
+      color,
+      life: 0.85,
+      maxLife: 0.85,
+      scale,
+    });
+  }
+
+  private showBanner(msg: string, duration = 2.6) {
+    this.bannerMessage = msg;
+    this.bannerTimer = duration;
+  }
+
+  private updateParticles(dt: number) {
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        this.particles.splice(i, 1);
+        continue;
+      }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.rot += p.vrot * dt;
+      if (p.kind !== 'smoke' && p.kind !== 'steam') {
+        p.vx *= Math.pow(0.18, dt);
+        p.vy *= Math.pow(0.18, dt);
+      }
+    }
+  }
+
+  private updateFloatingTexts(dt: number) {
+    for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+      const ft = this.floatingTexts[i];
+      ft.life -= dt;
+      ft.y -= 32 * dt;
+      if (ft.life <= 0) {
+        this.floatingTexts.splice(i, 1);
+      }
+    }
+  }
+
+  public getHudSnapshot(): HudSnapshot {
+    const activeWState = this.weapons[this.activeWeapon];
+    const stats = getWeaponStats(this.activeWeapon, activeWState.level);
+    const sIdx = this.getSectorIndex();
+    const boss = this.zombies.find((z) => z.kind === 'boss');
+
+    const clonedWeapons = {} as Record<WeaponId, PlayerWeaponState>;
+    for (const id of WEAPON_ORDER) {
+      clonedWeapons[id] = { ...this.weapons[id] };
+    }
+
+    return {
+      hp: Math.ceil(this.hp),
+      maxHp: this.maxHp,
+      coins: this.coins,
+      score: this.score,
+      kills: this.kills,
+      distanceMeters: Math.floor(this.maxDistanceX / 16),
+      sectorIndex: sIdx + 1,
+      sectorName: SECTORS[sIdx % SECTORS.length].name,
+      wave: this.wave,
+      speedKmh: Math.round((this.trainVx / 240) * 64),
+      throttle: this.throttle,
+      steamCharge: Math.floor(this.steamCharge),
+      activeWeapon: this.activeWeapon,
+      ammo: activeWState.ammo,
+      maxAmmo: stats.magSize,
+      reloading: this.reloading,
+      reloadProgress: this.reloading
+        ? Math.min(1, this.reloadElapsed / this.reloadTotal)
+        : 0,
+      weapons: clonedWeapons,
+      upgrades: { ...this.upgrades },
+      bossActive: Boolean(boss),
+      bossName: 'Rail Goliath',
+      bossHp: boss ? Math.max(0, Math.ceil(boss.hp)) : 0,
+      bossMaxHp: boss ? boss.maxHp : 1,
+      repairCost: this.getRepairCost(),
+      bannerMessage: this.bannerMessage,
+      highScore: this.highScore,
+    };
+  }
+
+  private emitHud() {
+    this.onHudSync?.(this.getHudSnapshot());
+  }
+}
+
+function angleDiff(from: number, to: number): number {
+  let d = (to - from + Math.PI) % (Math.PI * 2);
+  if (d < 0) d += Math.PI * 2;
+  return d - Math.PI;
+}
+
+function lerpAngle(from: number, to: number, t: number): number {
+  return from + angleDiff(from, to) * Math.min(1, t);
+}
