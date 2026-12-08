@@ -20,11 +20,12 @@ export type ZombieKind = 'shambler' | 'runner' | 'spitter' | 'brute' | 'boss';
 
 export type LocationId =
   | 'ashford_siding'
-  | 'rustbelt_switchyard'
   | 'ironworks_warehouse'
+  | 'rustbelt_switchyard'
+  | 'signalman_outpost'
   | 'foundry_warehouse'
-  | 'blackwater_warehouse'
-  | 'signalman_outpost';
+  | 'cinder_warehouse'
+  | 'blackwater_warehouse';
 
 export type LocationKind = 'outpost' | 'warehouse';
 
@@ -35,9 +36,10 @@ export interface MapLocationDefinition {
   name: string;
   subtitle: string;
   kind: LocationKind;
-  mapX: number;
-  mapY: number;
-  connections: LocationId[];
+  distanceMeters: number; // physical position along the 0..2400m railway
+  worldX: number; // physical canvas X coordinate (distanceMeters * 16)
+  mapX: number; // 0..100 SVG chart coordinate
+  mapY: number; // 0..100 SVG chart coordinate
   groundTint: string;
   dustTint: string;
   description: string;
@@ -115,19 +117,22 @@ export interface HudSnapshot {
   coins: number;
   score: number;
   kills: number;
-  distanceMeters: number;
+  distanceMeters: number; // furthest distance reached
+  trainPositionMeters: number; // live physical position along railway (0..2450m)
   wave: number;
   wavePhase: WavePhase;
   waveTotalZombies: number;
   waveZombiesRemaining: number;
   waveCooldownSeconds: number;
-  currentLocationId: LocationId;
-  currentLocationName: string;
+  nearbyLocationId: LocationId | null;
+  nearbyLocationName: string | null;
+  waypointLocationId: LocationId | null;
+  regionLabel: string;
   crew: CrewState;
   warehouses: Record<LocationId, WarehouseStatus>;
-  visitedLocations: LocationId[];
+  discoveredLocations: LocationId[];
   canInteractNow: boolean;
-  interactPromptLabel: string;
+  interactPromptLabel: string | null;
   mechanicTuneUsedWave: number;
   lastRaidSummary: { locationName: string; coins: number; ammoRefilled: boolean } | null;
   speedKmh: number;

@@ -214,6 +214,12 @@ export const TRAIN_UPGRADES: Record<TrainUpgradeId, TrainUpgradeDefinition> = {
 };
 
 export const WAVE_COOLDOWN_SECONDS = 60;
+export const PIXELS_PER_METER = 16;
+export const TRACK_MIN_METERS = 0;
+export const TRACK_MAX_METERS = 2450;
+export const TRACK_MIN_X = -240;
+export const TRACK_MAX_X = TRACK_MAX_METERS * PIXELS_PER_METER;
+export const STATION_INTERACT_RADIUS = 255;
 
 export function getWaveZombieCount(wave: number): number {
   return 10 + Math.max(0, wave - 1) * 4;
@@ -221,119 +227,168 @@ export function getWaveZombieCount(wave: number): number {
 
 export const LOCATION_ORDER: LocationId[] = [
   'ashford_siding',
-  'rustbelt_switchyard',
   'ironworks_warehouse',
-  'foundry_warehouse',
-  'blackwater_warehouse',
+  'rustbelt_switchyard',
   'signalman_outpost',
+  'foundry_warehouse',
+  'cinder_warehouse',
+  'blackwater_warehouse',
 ];
 
 export const LOCATIONS: Record<LocationId, MapLocationDefinition> = {
   ashford_siding: {
     id: 'ashford_siding',
-    name: 'Ashford Siding',
-    subtitle: 'Starting Railhead',
+    name: 'Ashford Signal Box',
+    subtitle: '320 m East · Outpost',
     kind: 'outpost',
-    mapX: 15,
-    mapY: 56,
-    connections: ['rustbelt_switchyard', 'signalman_outpost'],
+    distanceMeters: 320,
+    worldX: 320 * PIXELS_PER_METER,
+    mapX: 19,
+    mapY: 66,
     groundTint: '#2E2B27',
     dustTint: '#3A3530',
     description:
-      'A weathered brick signal siding at the edge of the ash plains. A stranded rail surveyor signals from the timber platform.',
+      'A weathered brick signal box three hundred meters down the line from spawn. A stranded rail surveyor signals from the timber platform.',
     npcId: 'survivor',
     npcName: 'Eli Vance',
     npcRole: 'Survivor · Rail Navigator',
   },
-  rustbelt_switchyard: {
-    id: 'rustbelt_switchyard',
-    name: 'Rustbelt Switchyard',
-    subtitle: 'Scavenger Junction',
-    kind: 'outpost',
-    mapX: 38,
-    mapY: 25,
-    connections: ['ashford_siding', 'ironworks_warehouse', 'signalman_outpost'],
-    groundTint: '#312A24',
-    dustTint: '#41352C',
-    description:
-      'A maze of derailed boxcars and junction levers. A seasoned lockbreaker camps by an oil-drum fire watching the freight lines.',
-    npcId: 'pillager',
-    npcName: 'Krag Rusk',
-    npcRole: 'Pillager · Warehouse Raider',
-  },
   ironworks_warehouse: {
     id: 'ironworks_warehouse',
     name: 'Ironworks Freight Depot',
-    subtitle: 'Tier 1 Warehouse',
+    subtitle: '680 m East · Tier 1 Warehouse',
     kind: 'warehouse',
-    mapX: 65,
-    mapY: 20,
-    connections: ['rustbelt_switchyard', 'foundry_warehouse'],
+    distanceMeters: 680,
+    worldX: 680 * PIXELS_PER_METER,
+    mapX: 32,
+    mapY: 36,
     groundTint: '#2A2C2A',
     dustTint: '#363A36',
     description:
       'Padlocked corrugated freight bays stacked with pre-collapse brass fittings, copper wire, and company payroll strongboxes.',
     warehouseTier: 1,
-    warehouseLootMin: 150,
-    warehouseLootMax: 200,
+    warehouseLootMin: 155,
+    warehouseLootMax: 210,
     warehouseRestockWaves: 2,
+  },
+  rustbelt_switchyard: {
+    id: 'rustbelt_switchyard',
+    name: 'Rustbelt Switchyard',
+    subtitle: '980 m East · Outpost',
+    kind: 'outpost',
+    distanceMeters: 980,
+    worldX: 980 * PIXELS_PER_METER,
+    mapX: 46,
+    mapY: 22,
+    groundTint: '#312A24',
+    dustTint: '#41352C',
+    description:
+      'A sprawling junction of derailed boxcars nearly a kilometer out. A seasoned lockbreaker camps beside an oil-drum fire.',
+    npcId: 'pillager',
+    npcName: 'Krag Rusk',
+    npcRole: 'Pillager · Warehouse Raider',
+  },
+  signalman_outpost: {
+    id: 'signalman_outpost',
+    name: "Signalman's Shed",
+    subtitle: '1,320 m East · Repair Outpost',
+    kind: 'outpost',
+    distanceMeters: 1320,
+    worldX: 1320 * PIXELS_PER_METER,
+    mapX: 58,
+    mapY: 54,
+    groundTint: '#292B28',
+    dustTint: '#353933',
+    description:
+      'A mid-line stone locomotive shed with an overhead hoist and pressurized boiler valves manned by a veteran railway mechanic.',
+    npcId: 'mechanic',
+    npcName: 'Hilda Greaves',
+    npcRole: 'Mechanic · Field Repairs',
   },
   foundry_warehouse: {
     id: 'foundry_warehouse',
     name: 'Old Foundry Cold-Storage',
-    subtitle: 'Tier 2 Warehouse',
+    subtitle: '1,640 m East · Tier 2 Warehouse',
     kind: 'warehouse',
-    mapX: 84,
-    mapY: 46,
-    connections: ['ironworks_warehouse', 'blackwater_warehouse', 'signalman_outpost'],
+    distanceMeters: 1640,
+    worldX: 1640 * PIXELS_PER_METER,
+    mapX: 72,
+    mapY: 74,
     groundTint: '#2F2724',
     dustTint: '#3F332E',
     description:
-      'Reinforced foundry storage vaults along the eastern spur. Heavy shutter gates guard valuable industrial bullion and rail parts.',
+      'Reinforced foundry storage vaults along the eastern industrial belt. Heavy shutter gates guard valuable bullion and rail parts.',
     warehouseTier: 2,
-    warehouseLootMin: 245,
-    warehouseLootMax: 320,
+    warehouseLootMin: 250,
+    warehouseLootMax: 330,
+    warehouseRestockWaves: 2,
+  },
+  cinder_warehouse: {
+    id: 'cinder_warehouse',
+    name: 'Cinder Ridge Freight Yard',
+    subtitle: '1,980 m East · Tier 2 Warehouse',
+    kind: 'warehouse',
+    distanceMeters: 1980,
+    worldX: 1980 * PIXELS_PER_METER,
+    mapX: 84,
+    mapY: 46,
+    groundTint: '#2D2826',
+    dustTint: '#3D3532',
+    description:
+      'High-ground freight sidings overlooking ash ravines. Sealed supply wagons hold salvageable brass, shells, and boiler valves.',
+    warehouseTier: 2,
+    warehouseLootMin: 300,
+    warehouseLootMax: 385,
     warehouseRestockWaves: 2,
   },
   blackwater_warehouse: {
     id: 'blackwater_warehouse',
     name: 'Blackwater Munitions Vault',
-    subtitle: 'Tier 3 Warehouse',
+    subtitle: '2,350 m East · Tier 3 Warehouse',
     kind: 'warehouse',
-    mapX: 73,
-    mapY: 79,
-    connections: ['foundry_warehouse', 'signalman_outpost'],
-    groundTint: '#26292D',
-    dustTint: '#33383E',
+    distanceMeters: 2350,
+    worldX: 2350 * PIXELS_PER_METER,
+    mapX: 92,
+    mapY: 22,
+    groundTint: '#25292E',
+    dustTint: '#323840',
     description:
-      'An armored military railhead bunker built to store war-chest reserves and ordnance crates. Highest coin haul on the line.',
+      'The armored military railhead bunker at the far eastern terminus. Stores the largest war-chest coin haul and full ordnance restocks.',
     warehouseTier: 3,
-    warehouseLootMin: 380,
-    warehouseLootMax: 475,
+    warehouseLootMin: 420,
+    warehouseLootMax: 520,
     warehouseRestockWaves: 3,
   },
-  signalman_outpost: {
-    id: 'signalman_outpost',
-    name: "Signalman's Shed",
-    subtitle: 'Field Repair Depot',
-    kind: 'outpost',
-    mapX: 41,
-    mapY: 76,
-    connections: [
-      'ashford_siding',
-      'rustbelt_switchyard',
-      'foundry_warehouse',
-      'blackwater_warehouse',
-    ],
-    groundTint: '#292B28',
-    dustTint: '#353933',
-    description:
-      'A stone locomotive shed with an overhead hoist and pressurized boiler valves. A veteran railway mechanic maintains the line.',
-    npcId: 'mechanic',
-    npcName: 'Hilda Greaves',
-    npcRole: 'Mechanic · Field Repairs',
-  },
 };
+
+// Ordered route anchors along the 0..2450m railway for plotting the live E2 marker on the SVG map
+export const ROUTE_CHART_POINTS: Array<{ meters: number; x: number; y: number }> = [
+  { meters: 0, x: 7, y: 78 },
+  ...LOCATION_ORDER.map((id) => ({
+    meters: LOCATIONS[id].distanceMeters,
+    x: LOCATIONS[id].mapX,
+    y: LOCATIONS[id].mapY,
+  })),
+  { meters: TRACK_MAX_METERS, x: 95, y: 15 },
+];
+
+export function getChartCoordsAtMeters(meters: number): { x: number; y: number } {
+  const clamped = Math.max(0, Math.min(TRACK_MAX_METERS, meters));
+  for (let i = 0; i < ROUTE_CHART_POINTS.length - 1; i++) {
+    const a = ROUTE_CHART_POINTS[i];
+    const b = ROUTE_CHART_POINTS[i + 1];
+    if (clamped >= a.meters && clamped <= b.meters) {
+      const span = Math.max(1, b.meters - a.meters);
+      const t = (clamped - a.meters) / span;
+      return {
+        x: a.x + (b.x - a.x) * t,
+        y: a.y + (b.y - a.y) * t,
+      };
+    }
+  }
+  const last = ROUTE_CHART_POINTS[ROUTE_CHART_POINTS.length - 1];
+  return { x: last.x, y: last.y };
+}
 
 export function isWarehouseStocked(
   locId: LocationId,

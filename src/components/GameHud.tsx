@@ -1,4 +1,5 @@
 import {
+  CompassIcon,
   FlameIcon,
   LockIcon,
   MapIcon,
@@ -9,6 +10,7 @@ import {
   WrenchIcon,
 } from './Icons';
 import {
+  LOCATIONS,
   TRAIN_UPGRADE_ORDER,
   TRAIN_UPGRADES,
   WEAPON_ORDER,
@@ -75,6 +77,34 @@ export function GameHud({
 
   const steamReady = hud.steamCharge >= 100;
 
+  const compassInfo = (() => {
+    if (!hud.crew.survivorAboard && hud.trainPositionMeters < 310) {
+      const dist = Math.max(0, LOCATIONS.ashford_siding.distanceMeters - hud.trainPositionMeters);
+      return {
+        label: 'Radio Signal',
+        target: LOCATIONS.ashford_siding.name,
+        bearing: `${dist} m East →`,
+      };
+    }
+    if (hud.waypointLocationId) {
+      const wp = LOCATIONS[hud.waypointLocationId];
+      if (hud.nearbyLocationId === hud.waypointLocationId) {
+        return {
+          label: 'Waypoint Reached',
+          target: wp.name,
+          bearing: 'Alongside Station',
+        };
+      }
+      const delta = wp.distanceMeters - hud.trainPositionMeters;
+      return {
+        label: 'Waypoint',
+        target: wp.name,
+        bearing: `${Math.abs(delta)} m ${delta >= 0 ? 'East →' : '← West'}`,
+      };
+    }
+    return null;
+  })();
+
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4 md:p-5">
       {/* TOP BAR */}
@@ -112,7 +142,7 @@ export function GameHud({
             </div>
           </div>
 
-          {/* Top-Center: Location, Wave Progress & Intermission Actions */}
+          {/* Top-Center: Location, Milepost, Wave Progress & Intermission Actions */}
           <div className="pointer-events-auto flex flex-col items-center gap-2">
             {hud.wavePhase === 'COOLDOWN' ? (
               <div className="flex flex-wrap items-center justify-center gap-2.5 rounded-md border border-[#E89020]/35 bg-[#181615]/92 px-4 py-2.5 text-sm backdrop-blur-sm">
@@ -123,7 +153,13 @@ export function GameHud({
                   ·
                 </span>
                 <span className="text-xs font-medium text-[#E5DFD5]">
-                  {hud.currentLocationName}
+                  {hud.regionLabel}
+                </span>
+                <span aria-hidden="true" className="text-[#6E675E]">
+                  ·
+                </span>
+                <span className="font-mono text-xs text-[#BFB6A8] tabular-nums">
+                  {hud.trainPositionMeters} m
                 </span>
                 <span aria-hidden="true" className="text-[#6E675E]">
                   ·
@@ -131,14 +167,20 @@ export function GameHud({
                 <span className="font-mono text-xs font-semibold text-[#F5BE49] tabular-nums">
                   Next Wave {formatCooldown(hud.waveCooldownSeconds)}
                 </span>
-                <button
-                  type="button"
-                  onClick={onOpenInteract}
-                  className="inline-flex items-center gap-1.5 rounded bg-[#E89020] px-3 py-1 text-xs font-semibold text-[#161412] transition-colors hover:bg-[#F3A033] whitespace-nowrap cursor-pointer"
-                >
-                  <UserIcon className="h-3.5 w-3.5" />
-                  <span>{hud.interactPromptLabel}</span>
-                </button>
+                {hud.canInteractNow && hud.interactPromptLabel ? (
+                  <button
+                    type="button"
+                    onClick={onOpenInteract}
+                    className="inline-flex items-center gap-1.5 rounded bg-[#E89020] px-3 py-1 text-xs font-semibold text-[#161412] transition-colors hover:bg-[#F3A033] whitespace-nowrap cursor-pointer"
+                  >
+                    <UserIcon className="h-3.5 w-3.5" />
+                    <span>{hud.interactPromptLabel}</span>
+                  </button>
+                ) : (
+                  <span className="text-xs text-[#BFB6A8]">
+                    Drive to a station or warehouse
+                  </span>
+                )}
                 <button
                   type="button"
                   onClick={onSkipCooldown}
@@ -150,7 +192,13 @@ export function GameHud({
             ) : (
               <div className="flex items-center gap-3 rounded-md border border-[#F2EDE4]/10 bg-[#181615]/85 px-5 py-2.5 text-sm backdrop-blur-sm">
                 <span className="font-display text-lg font-bold tracking-wide text-[#F2EDE4]">
-                  {hud.currentLocationName}
+                  {hud.regionLabel}
+                </span>
+                <span aria-hidden="true" className="text-[#6E675E]">
+                  ·
+                </span>
+                <span className="font-mono text-xs text-[#BFB6A8] tabular-nums">
+                  {hud.trainPositionMeters} m
                 </span>
                 <span aria-hidden="true" className="text-[#6E675E]">
                   ·
@@ -169,6 +217,23 @@ export function GameHud({
                 </span>
                 <span className="hidden md:inline font-mono text-xs text-[#BFB6A8] tabular-nums">
                   {hud.kills} Kills
+                </span>
+              </div>
+            )}
+
+            {compassInfo && (
+              <div className="flex items-center gap-2 rounded bg-[#181615]/80 px-3.5 py-1 text-xs text-[#D6CEC2] backdrop-blur-sm">
+                <CompassIcon className="h-3.5 w-3.5 text-[#E89020]" />
+                <span className="text-[#AFA598]">{compassInfo.label}</span>
+                <span aria-hidden="true" className="text-[#6E675E]">
+                  ·
+                </span>
+                <span className="font-medium text-[#F2EDE4]">{compassInfo.target}</span>
+                <span aria-hidden="true" className="text-[#6E675E]">
+                  ·
+                </span>
+                <span className="font-mono font-semibold text-[#F5BE49] tabular-nums">
+                  {compassInfo.bearing}
                 </span>
               </div>
             )}
@@ -210,7 +275,7 @@ export function GameHud({
               title={
                 hud.crew.survivorAboard
                   ? 'Open Wasteland Railway Map (M)'
-                  : 'Rescue the Survivor during intermission to unlock Map'
+                  : 'Drive to Ashford Signal Box (320 m) and rescue the Survivor during intermission to unlock Map'
               }
             >
               {hud.crew.survivorAboard ? (

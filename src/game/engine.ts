@@ -6,6 +6,10 @@ import {
   isWarehouseStocked,
   LOCATION_ORDER,
   LOCATIONS,
+  PIXELS_PER_METER,
+  STATION_INTERACT_RADIUS,
+  TRACK_MAX_X,
+  TRACK_MIN_X,
   TRAIN_UPGRADES,
   WAVE_COOLDOWN_SECONDS,
   WEAPON_ORDER,
@@ -27,6 +31,7 @@ import type {
   GameState,
   HudSnapshot,
   LocationId,
+  MapLocationDefinition,
   PlayerWeaponState,
   TrainUpgradeId,
   TrainUpgradesState,
@@ -91,14 +96,13 @@ export class IronLineEngine {
   private nextObstacleX = 520;
   private nextCrateX = 360;
 
-  private currentLocationId: LocationId = 'ashford_siding';
-  private stationX = 110;
   private crew: CrewState = {
     survivorAboard: false,
     pillagerAboard: false,
   };
   private warehouses!: Record<LocationId, WarehouseStatus>;
-  private visitedLocations: LocationId[] = ['ashford_siding'];
+  private discoveredLocations: LocationId[] = [];
+  private waypointLocationId: LocationId | null = null;
   private mechanicTuneUsedWave = 0;
   private lastRaidSummary: {
     locationName: string;
@@ -223,8 +227,6 @@ export class IronLineEngine {
     this.nextObstacleX = 760;
     this.nextCrateX = 480;
 
-    this.currentLocationId = 'ashford_siding';
-    this.stationX = 120;
     this.crew = {
       survivorAboard: false,
       pillagerAboard: false,
@@ -233,7 +235,8 @@ export class IronLineEngine {
     for (const id of LOCATION_ORDER) {
       this.warehouses[id] = { raidedAtWave: null, raidsCompleted: 0 };
     }
-    this.visitedLocations = ['ashford_siding'];
+    this.discoveredLocations = [];
+    this.waypointLocationId = null;
     this.mechanicTuneUsedWave = 0;
     this.lastRaidSummary = null;
 
@@ -279,10 +282,48 @@ export class IronLineEngine {
     this.mouseDown = false;
 
     this.showBanner(
-      `Ashford Siding · Wave 1 — ${this.waveTotalZombies} Zombies Incoming`,
-      3.0
+      `Ashlands Railhead · Wave 1 — ${this.waveTotalZombies} Zombies · Drive East to find survivors`,
+      3.8
     );
     this.emitHud();
+  }
+
+  private getNearbyLocation(): MapLocationDefinition | null {
+    for (const id of LOCATION_ORDER) {
+      const loc = LOCATIONS[id];
+      if (Math.abs(this.trainX - loc.worldX) <= STATION_INTERACT_RADIUS) {
+        return loc;
+      }
+    }
+    return null;
+  }
+
+  private getClosestLocation(): MapLocationDefinition {
+    let best = LOCATIONS[LOCATION_ORDER[0]];
+    let bestDist = Infinity;
+    for (const id of LOCATION_ORDER) {
+      const loc = LOCATIONS[id];
+      const d = Math.abs(this.trainX - loc.worldX);
+      if (d < bestDist) {
+        bestDist = d;
+        best = loc;
+      }
+    }
+    return best;
+  }
+
+  private getRegionLabel(): string {
+    const nearby = this.getNearbyLocation();
+    if (nearby) return nearby.name;
+    const m = Math.max(0, Math.round(this.trainX / PIXELS_PER_METER));
+    if (m < 170) return 'Ashlands Railhead';
+    if (m < 500) return 'Ashford Flats';
+    if (m < 830) return 'Ironworks Corridor';
+    if (m < 1150) return 'Rustbelt Line';
+    if (m < 1480) return 'Signalman Ridge';
+    if (m < 1810) return 'Old Foundry Belt';
+    if (m < 2160) return 'Cinder Pass';
+    return 'Blackwater Terminus';
   }
 
   private startWave(nextWave: number) {
@@ -294,9 +335,8 @@ export class IronLineEngine {
     this.waveCooldownTimer = 0;
     this.spawnTimer = 1.6;
     this.lastRaidSummary = null;
-    const loc = LOCATIONS[this.currentLocationId];
     this.showBanner(
-      `${loc.name} · Wave ${this.wave} — ${this.waveTotalZombies} Zombies Incoming`,
+      `${this.getRegionLabel()} · Wave ${this.wave} — ${this.waveTotalZombies} Zombies Incoming`,
       2.8
     );
     soundEngine.playSteamWhistleBlast();
@@ -308,6 +348,14 @@ export class IronLineEngine {
     this.startWave(this.wave + 1);
   }
 
+  public setWaypoint(targetId: LocationId | null) {
+    if (!this.crew.survivorAboard) return;
+    this.waypointLocationId =
+      this.waypointLocationId === targetId ? null : targetId;
+    soundEngine.playReload();
+    this.emitHud();
+  }
+
   public openMap() {
     if (this.gameState === 'MAP') {
       this.setGameState('PLAYING');
@@ -315,8 +363,8 @@ export class IronLineEngine {
     }
     if (!this.crew.survivorAboard) {
       this.showBanner(
-        'Map Locked — Take the Survivor aboard at Ashford Siding during intermission',
-        3.2
+        'Map Locked — Drive East to Ashford Signal Box (320m) & rescue the Survivor during intermission',
+        3.6
       );
       soundEngine.playReload();
       this.emitHud();
@@ -344,6 +392,15 @@ export class IronLineEngine {
       this.emitHud();
       return;
     }
+    const nearby = this.getNearbyLocation();
+    if (!nearby) {
+      this.showBanner(
+        'Drive your E2 alongside a station or warehouse platform to interact',
+        2.8
+      );
+      this.emitHud();
+      return;
+    }
     if (
       this.gameState === 'PLAYING' ||
       this.gameState === 'WORKSHOP' ||
@@ -355,41 +412,71 @@ export class IronLineEngine {
   }
 
   public recruitSurvivor(): boolean {
-    if (this.crew.survivorAboard || this.wavePhase !== 'COOLDOWN') return false;
-    if (this.currentLocationId !== 'ashford_siding') return false;
+    const nearby = this.getNearbyLocation();
+    if (
+      this.crew.survivorAboard ||
+      this.wavePhase !== 'COOLDOWN' ||
+      !nearby ||
+      nearby.npcId !== 'survivor'
+    ) {
+      return false;
+    }
     this.crew.survivorAboard = true;
+    this.waypointLocationId = 'rustbelt_switchyard';
     soundEngine.playUpgrade();
     this.spawnFloatingText(this.trainX, -48, 'RAIL MAP UNLOCKED!', '#6BE694', 1.2);
     this.showBanner(
-      'Eli Vance boarded the E2! Press M anytime to navigate the Rail Map',
-      3.8
+      'Eli Vance boarded the E2! Press M for the Live Rail Map · Waypoint set to Rustbelt Switchyard (980m)',
+      4.4
     );
     this.emitHud();
     return true;
   }
 
   public recruitPillager(): boolean {
-    if (this.crew.pillagerAboard || this.wavePhase !== 'COOLDOWN') return false;
-    if (this.currentLocationId !== 'rustbelt_switchyard') return false;
+    const nearby = this.getNearbyLocation();
+    if (
+      this.crew.pillagerAboard ||
+      this.wavePhase !== 'COOLDOWN' ||
+      !nearby ||
+      nearby.npcId !== 'pillager'
+    ) {
+      return false;
+    }
     this.crew.pillagerAboard = true;
+    if (this.waypointLocationId === 'rustbelt_switchyard') {
+      this.waypointLocationId = 'ironworks_warehouse';
+    }
     soundEngine.playUpgrade();
-    this.spawnFloatingText(this.trainX, -48, 'WAREHOUSE RAIDS UNLOCKED!', '#F5BE49', 1.2);
+    this.spawnFloatingText(
+      this.trainX,
+      -48,
+      'WAREHOUSE RAIDS UNLOCKED!',
+      '#F5BE49',
+      1.2
+    );
     this.showBanner(
-      'Krag Rusk joined your crew! Travel to Warehouses to raid for big coins',
-      3.8
+      'Krag Rusk joined your crew! Drive to any Warehouse along the line to raid for big coins',
+      4.2
     );
     this.emitHud();
     return true;
   }
 
   public raidCurrentWarehouse(): boolean {
-    if (this.wavePhase !== 'COOLDOWN' || !this.crew.pillagerAboard) return false;
-    const loc = LOCATIONS[this.currentLocationId];
-    if (loc.kind !== 'warehouse') return false;
+    const loc = this.getNearbyLocation();
+    if (
+      this.wavePhase !== 'COOLDOWN' ||
+      !this.crew.pillagerAboard ||
+      !loc ||
+      loc.kind !== 'warehouse'
+    ) {
+      return false;
+    }
     if (!isWarehouseStocked(loc.id, this.warehouses, this.wave)) return false;
 
-    const minLoot = loc.warehouseLootMin ?? 150;
-    const maxLoot = loc.warehouseLootMax ?? 200;
+    const minLoot = loc.warehouseLootMin ?? 155;
+    const maxLoot = loc.warehouseLootMax ?? 210;
     const waveScaleBonus = Math.max(0, this.wave - 1) * 18;
     const haul =
       Math.round(minLoot + Math.random() * (maxLoot - minLoot)) + waveScaleBonus;
@@ -402,7 +489,6 @@ export class IronLineEngine {
     status.raidedAtWave = this.wave;
     status.raidsCompleted += 1;
 
-    // Refill active weapon ammo (or all unlocked weapons on Tier 3 Military Vault)
     const ammoRefilled = true;
     if (loc.warehouseTier === 3) {
       for (const id of WEAPON_ORDER) {
@@ -426,7 +512,7 @@ export class IronLineEngine {
     soundEngine.playCoinPickup();
     this.shakeMag = Math.max(this.shakeMag, 6);
     this.spawnFloatingText(
-      this.stationX,
+      loc.worldX,
       -96,
       `+${haul} COINS RAIDED!`,
       '#F5BE49',
@@ -438,8 +524,14 @@ export class IronLineEngine {
   }
 
   public useMechanicDiscountRepair(): boolean {
-    if (this.wavePhase !== 'COOLDOWN') return false;
-    if (this.currentLocationId !== 'signalman_outpost') return false;
+    const nearby = this.getNearbyLocation();
+    if (
+      this.wavePhase !== 'COOLDOWN' ||
+      !nearby ||
+      nearby.npcId !== 'mechanic'
+    ) {
+      return false;
+    }
     const baseCost = this.getRepairCost();
     if (baseCost <= 0) return false;
     const discounted = Math.max(6, Math.ceil(baseCost * 0.5));
@@ -447,14 +539,26 @@ export class IronLineEngine {
     this.coins -= discounted;
     this.hp = this.maxHp;
     soundEngine.playUpgrade();
-    this.spawnFloatingText(this.trainX, -44, 'FIELD REPAIR COMPLETE', '#6BE694', 1.15);
+    this.spawnFloatingText(
+      this.trainX,
+      -44,
+      'FIELD REPAIR COMPLETE',
+      '#6BE694',
+      1.15
+    );
     this.emitHud();
     return true;
   }
 
   public useMechanicSteamTune(): boolean {
-    if (this.wavePhase !== 'COOLDOWN') return false;
-    if (this.currentLocationId !== 'signalman_outpost') return false;
+    const nearby = this.getNearbyLocation();
+    if (
+      this.wavePhase !== 'COOLDOWN' ||
+      !nearby ||
+      nearby.npcId !== 'mechanic'
+    ) {
+      return false;
+    }
     if (this.mechanicTuneUsedWave === this.wave) return false;
     this.mechanicTuneUsedWave = this.wave;
     this.steamCharge = 100;
@@ -468,43 +572,6 @@ export class IronLineEngine {
       1.15
     );
     this.showBanner('Hilda tuned the E2 boiler (+100% Steam, +25 Hull)', 2.8);
-    this.emitHud();
-    return true;
-  }
-
-  public travelToLocation(targetId: LocationId): boolean {
-    if (!this.crew.survivorAboard || this.wavePhase !== 'COOLDOWN') return false;
-    if (targetId === this.currentLocationId) return false;
-    const loc = LOCATIONS[targetId];
-    if (!loc) return false;
-
-    // Collect any brass coins still magnetizing before departing
-    for (const c of this.coinsList) {
-      this.coins += c.value;
-    }
-    this.coinsList = [];
-
-    this.currentLocationId = targetId;
-    if (!this.visitedLocations.includes(targetId)) {
-      this.visitedLocations.push(targetId);
-    }
-
-    // Pull smoothly into the destination station platform
-    this.trainX = -50;
-    this.trainVx = 68;
-    this.throttle = 0.25;
-    this.stationX = 95;
-    this.cameraX = 65;
-    this.obstacles = [];
-    this.projectiles = [];
-    this.decals = [];
-    this.nextObstacleX = 760;
-    this.nextCrateX = 480;
-    this.lastRaidSummary = null;
-
-    soundEngine.playSteamWhistleBlast();
-    this.setGameState('PLAYING');
-    this.showBanner(`Arrived at ${loc.name} — Press E to Interact`, 3.2);
     this.emitHud();
     return true;
   }
@@ -789,17 +856,42 @@ export class IronLineEngine {
 
     const aimAngle = this.getAimAngle();
 
-    const loc = LOCATIONS[this.currentLocationId];
-    const npcPresent =
-      this.wavePhase === 'COOLDOWN' &&
-      ((loc.npcId === 'survivor' && !this.crew.survivorAboard) ||
-        (loc.npcId === 'pillager' && !this.crew.pillagerAboard) ||
-        loc.npcId === 'mechanic');
-    const warehouseStocked = isWarehouseStocked(
-      this.currentLocationId,
-      this.warehouses,
-      this.wave
-    );
+    const closestLoc = this.getClosestLocation();
+    const landmarks =
+      this.gameState === 'TITLE_MENU'
+        ? []
+        : LOCATION_ORDER.map((id) => {
+            const loc = LOCATIONS[id];
+            const inRange =
+              Math.abs(this.trainX - loc.worldX) <= STATION_INTERACT_RADIUS;
+            const npcPresent =
+              this.wavePhase === 'COOLDOWN' &&
+              ((loc.npcId === 'survivor' && !this.crew.survivorAboard) ||
+                (loc.npcId === 'pillager' && !this.crew.pillagerAboard) ||
+                loc.npcId === 'mechanic');
+            const warehouseStocked = isWarehouseStocked(
+              id,
+              this.warehouses,
+              this.wave
+            );
+            return {
+              x: loc.worldX,
+              locationId: id,
+              locationName: loc.name,
+              distanceMeters: loc.distanceMeters,
+              kind: loc.kind,
+              npcId: loc.npcId,
+              npcPresent,
+              warehouseStocked,
+              pillagerAboard: this.crew.pillagerAboard,
+              intermissionActive: this.wavePhase === 'COOLDOWN',
+              inRange,
+              promptText:
+                this.wavePhase === 'COOLDOWN' && inRange
+                  ? this.getInteractPromptFor(loc)
+                  : null,
+            };
+          });
 
     const renderState: RenderState = {
       width: this.viewportW,
@@ -808,26 +900,11 @@ export class IronLineEngine {
       cameraY: 0,
       shakeX,
       shakeY,
-      groundTint: loc.groundTint,
-      dustTint: loc.dustTint,
-      landmark:
-        this.gameState === 'TITLE_MENU'
-          ? null
-          : {
-              x: this.stationX,
-              locationId: loc.id,
-              locationName: loc.name,
-              kind: loc.kind,
-              npcId: loc.npcId,
-              npcPresent,
-              warehouseStocked,
-              pillagerAboard: this.crew.pillagerAboard,
-              intermissionActive: this.wavePhase === 'COOLDOWN',
-              promptText:
-                this.wavePhase === 'COOLDOWN'
-                  ? this.getInteractPromptLabel()
-                  : null,
-            },
+      groundTint: closestLoc.groundTint,
+      dustTint: closestLoc.dustTint,
+      trackMinX: TRACK_MIN_X,
+      trackMaxX: TRACK_MAX_X,
+      landmarks,
       time: this.time,
       train: {
         x: this.trainX,
@@ -967,15 +1044,38 @@ export class IronLineEngine {
       this.trainVx >= 0 ? this.trainVx / maxFwd : this.trainVx / maxRev;
 
     this.trainX += this.trainVx * dt;
-    // Prevent reversing endlessly behind origin
-    if (this.trainX < -240) {
-      this.trainX = -240;
+    // Physical West and East rail buffer stops
+    if (this.trainX < TRACK_MIN_X) {
+      this.trainX = TRACK_MIN_X;
       this.trainVx = Math.max(0, this.trainVx);
+    } else if (this.trainX > TRACK_MAX_X) {
+      this.trainX = TRACK_MAX_X;
+      this.trainVx = Math.min(0, this.trainVx);
     }
 
-    // Track furthest distance covered
+    // Track furthest distance covered & discover stations/warehouses as you drive past them
     if (this.trainX > this.maxDistanceX) {
       this.maxDistanceX = this.trainX;
+    }
+
+    for (const id of LOCATION_ORDER) {
+      const loc = LOCATIONS[id];
+      if (
+        !this.discoveredLocations.includes(id) &&
+        Math.abs(this.trainX - loc.worldX) <= 540
+      ) {
+        this.discoveredLocations.push(id);
+        this.showBanner(
+          `Discovered ${loc.name} (${loc.distanceMeters} m)`,
+          2.6
+        );
+      }
+      if (
+        this.waypointLocationId === id &&
+        Math.abs(this.trainX - loc.worldX) <= STATION_INTERACT_RADIUS
+      ) {
+        this.waypointLocationId = null;
+      }
     }
 
     // Wheel coupling rod animation & rhythmic steam chug sound
@@ -1305,40 +1405,60 @@ export class IronLineEngine {
   }
 
   private updateSpawning(dt: number) {
-    // Track obstacles (Barricades & Supply Crates) ahead of locomotive
-    if (this.trainX + this.viewportW * 0.85 > this.nextObstacleX) {
+    // Track obstacles (Barricades & Supply Crates) ahead of locomotive, avoiding station platforms
+    if (
+      this.nextObstacleX < TRACK_MAX_X - 300 &&
+      this.trainX + this.viewportW * 0.85 > this.nextObstacleX
+    ) {
+      let spawnX = this.nextObstacleX;
+      for (const id of LOCATION_ORDER) {
+        const locX = LOCATIONS[id].worldX;
+        if (Math.abs(spawnX - locX) < 280) {
+          spawnX = locX + 310;
+        }
+      }
       const hp = 85 + this.wave * 26;
       this.obstacles.push({
         id: this.nextEntityId++,
         kind: 'barricade',
-        x: this.nextObstacleX,
+        x: spawnX,
         y: 0,
         width: 28,
         height: 82,
         hp,
         maxHp: hp,
         hitFlash: 0,
-        coinBonus: 18 + this.wave * 4,
+        coinBonus: 14 + this.wave * 3,
       });
-      this.nextObstacleX += 820 + Math.random() * 480;
+      this.nextObstacleX = spawnX + 860 + Math.random() * 500;
     }
 
-    if (this.trainX + this.viewportW * 0.85 > this.nextCrateX) {
+    if (
+      this.nextCrateX < TRACK_MAX_X - 240 &&
+      this.trainX + this.viewportW * 0.85 > this.nextCrateX
+    ) {
+      let crateX = this.nextCrateX;
+      for (const id of LOCATION_ORDER) {
+        const locX = LOCATIONS[id].worldX;
+        if (Math.abs(crateX - locX) < 260) {
+          crateX = locX + 290;
+        }
+      }
       const side = Math.random() < 0.5 ? -1 : 1;
       const hp = 40 + this.wave * 8;
       this.obstacles.push({
         id: this.nextEntityId++,
         kind: 'crate',
-        x: this.nextCrateX,
+        x: crateX,
         y: side * (78 + Math.random() * 55),
         width: 30,
         height: 30,
         hp,
         maxHp: hp,
         hitFlash: 0,
-        coinBonus: 26 + this.wave * 6,
+        coinBonus: 18 + this.wave * 4,
       });
-      this.nextCrateX += 540 + Math.random() * 340;
+      this.nextCrateX = crateX + 580 + Math.random() * 360;
     }
 
     // One-minute cooldown between waves once every zombie in the wave is dead
@@ -1362,21 +1482,18 @@ export class IronLineEngine {
       this.score += bonus * 5;
       this.saveHighScore();
 
-      // Bring the current location's siding platform ahead of the locomotive if far away
-      if (Math.abs(this.stationX - this.trainX) > 260) {
-        this.stationX = this.trainX + 165;
-      }
-
       soundEngine.playUpgrade();
-      const loc = LOCATIONS[this.currentLocationId];
-      const hint = !this.crew.survivorAboard
-        ? 'Press E to talk to the Survivor'
-        : !this.crew.pillagerAboard
-          ? 'Open Rail Map (M) to travel to Rustbelt Switchyard'
-          : `Press E at ${loc.name} or M to travel`;
+      const nearby = this.getNearbyLocation();
+      const hint = nearby
+        ? `Press E at ${nearby.name}`
+        : !this.crew.survivorAboard
+          ? 'Drive East toward Ashford Signal Box (320m) to find the Survivor'
+          : !this.crew.pillagerAboard
+            ? 'Drive East to Rustbelt Switchyard (980m) for the Pillager · Press M for Map'
+            : 'Drive to a stocked Warehouse or press M to check the Rail Map';
       this.showBanner(
         `Wave ${this.wave} Cleared! +${bonus} Coins · ${hint}`,
-        4.6
+        4.8
       );
       this.emitHud();
       return;
@@ -2136,8 +2253,7 @@ export class IronLineEngine {
     }
   }
 
-  private getInteractPromptLabel(): string {
-    const loc = LOCATIONS[this.currentLocationId];
+  private getInteractPromptFor(loc: MapLocationDefinition): string {
     if (loc.kind === 'warehouse') {
       const stocked = isWarehouseStocked(loc.id, this.warehouses, this.wave);
       if (!stocked) return 'Warehouse Raided (E)';
@@ -2164,7 +2280,7 @@ export class IronLineEngine {
     const activeWState = this.weapons[this.activeWeapon];
     const stats = getWeaponStats(this.activeWeapon, activeWState.level);
     const boss = this.zombies.find((z) => z.kind === 'boss');
-    const loc = LOCATIONS[this.currentLocationId];
+    const nearby = this.getNearbyLocation();
     const waveZombiesRemaining =
       this.wavePhase === 'COOLDOWN'
         ? 0
@@ -2186,19 +2302,25 @@ export class IronLineEngine {
       coins: this.coins,
       score: this.score,
       kills: this.kills,
-      distanceMeters: Math.floor(this.maxDistanceX / 16),
+      distanceMeters: Math.floor(this.maxDistanceX / PIXELS_PER_METER),
+      trainPositionMeters: Math.max(
+        0,
+        Math.round(this.trainX / PIXELS_PER_METER)
+      ),
       wave: this.wave,
       wavePhase: this.wavePhase,
       waveTotalZombies: this.waveTotalZombies,
       waveZombiesRemaining,
       waveCooldownSeconds: Math.ceil(this.waveCooldownTimer),
-      currentLocationId: this.currentLocationId,
-      currentLocationName: loc.name,
+      nearbyLocationId: nearby ? nearby.id : null,
+      nearbyLocationName: nearby ? nearby.name : null,
+      waypointLocationId: this.waypointLocationId,
+      regionLabel: this.getRegionLabel(),
       crew: { ...this.crew },
       warehouses: clonedWarehouses,
-      visitedLocations: [...this.visitedLocations],
-      canInteractNow: this.wavePhase === 'COOLDOWN',
-      interactPromptLabel: this.getInteractPromptLabel(),
+      discoveredLocations: [...this.discoveredLocations],
+      canInteractNow: this.wavePhase === 'COOLDOWN' && Boolean(nearby),
+      interactPromptLabel: nearby ? this.getInteractPromptFor(nearby) : null,
       mechanicTuneUsedWave: this.mechanicTuneUsedWave,
       lastRaidSummary: this.lastRaidSummary ? { ...this.lastRaidSummary } : null,
       speedKmh: Math.round((this.trainVx / 240) * 64),

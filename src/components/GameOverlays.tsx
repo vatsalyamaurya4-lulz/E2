@@ -71,7 +71,7 @@ export function GameOverModal({ hud, onPlayAgain }: GameOverModalProps) {
           Locomotive Lost
         </h2>
         <p className="mt-2 text-sm text-[#AFA598]">
-          Your E2 class engine fell at {hud.currentLocationName} during Wave{' '}
+          Your E2 class engine fell at {hud.regionLabel} ({hud.trainPositionMeters} m) during Wave{' '}
           {hud.wave}.
         </p>
 

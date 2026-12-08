@@ -39,7 +39,9 @@ export function LocationInteractModal({
   onOpenMap,
   onOpenWorkshop,
 }: LocationInteractModalProps) {
-  const loc = LOCATIONS[hud.currentLocationId];
+  if (!hud.nearbyLocationId) return null;
+
+  const loc = LOCATIONS[hud.nearbyLocationId];
   const stockedWarehouses = LOCATION_ORDER.filter(
     (id) =>
       LOCATIONS[id].kind === 'warehouse' &&
@@ -68,7 +70,9 @@ export function LocationInteractModal({
         <div className="flex items-start justify-between gap-4 border-b border-[#F2EDE4]/10 px-6 py-5">
           <div>
             <div className="flex items-center gap-2 text-xs text-[#AFA598]">
-              <span>{loc.name}</span>
+              <span>
+                {loc.name} ({loc.distanceMeters} m)
+              </span>
               <span aria-hidden="true">·</span>
               <span>{isWarehouse ? loc.subtitle : loc.npcRole}</span>
             </div>
@@ -89,7 +93,7 @@ export function LocationInteractModal({
 
         {/* Body */}
         <div className="space-y-5 p-6">
-          {/* SURVIVOR — ASHFORD SIDING */}
+          {/* SURVIVOR — ASHFORD SIGNAL BOX (320m) */}
           {loc.npcId === 'survivor' && (
             <>
               <div className="rounded-md border border-[#F2EDE4]/10 bg-[#201E1C] p-5">
@@ -104,9 +108,9 @@ export function LocationInteractModal({
                 <p className="mt-3 text-sm leading-relaxed text-[#E5DFD5]">
                   {hud.crew.survivorAboard
                     ? hud.crew.pillagerAboard
-                      ? `"All tracks are clear on the chart. Right now ${stockedWarehouses.length} supply warehouse${stockedWarehouses.length === 1 ? ' is' : 's are'} stocked across the line—pick a spur on the map before the next wave rolls in."`
-                      : `"Charts are open whenever you press M. Head northeast to Rustbelt Switchyard—there's a lockbreaker named Krag Rusk who can crack the locked freight warehouses for real coin."`
-                    : `"A running E2 tank engine! I've got the pre-collapse railway survey charts for the whole region—switchyards, repair sheds, and locked freight warehouses. Pull me aboard your cab and I'll navigate the network for you."`}
+                      ? `"All 2,450 meters of track are plotted on your chart. Right now ${stockedWarehouses.length} supply warehouse${stockedWarehouses.length === 1 ? ' is' : 's are'} stocked—open the map with M, set a waypoint, and steam straight there."`
+                      : `"Your live railway chart is active whenever you press M. Keep pushing east past Ironworks to Rustbelt Switchyard at 980 meters—a lockbreaker named Krag Rusk camps there and can crack open the warehouses."`
+                    : `"A working E2 tank engine! I've got the pre-collapse railway survey charts covering all 2,450 meters of this line—every switchyard, repair shed, and locked freight warehouse. Pull me aboard your cab and I'll plot your live position and waypoints."`}
                 </p>
               </div>
 
@@ -118,7 +122,7 @@ export function LocationInteractModal({
                     className="inline-flex flex-1 items-center justify-center gap-2 rounded-md bg-[#E89020] px-5 py-3 text-sm font-semibold text-[#161412] transition-colors hover:bg-[#F3A033] whitespace-nowrap cursor-pointer"
                   >
                     <CheckIcon className="h-4 w-4" />
-                    <span>Take Survivor Aboard (Unlock Rail Map)</span>
+                    <span>Take Survivor Aboard (Unlock Live Map)</span>
                   </button>
                 ) : (
                   <button
@@ -127,14 +131,14 @@ export function LocationInteractModal({
                     className="inline-flex flex-1 items-center justify-center gap-2 rounded-md bg-[#E89020] px-5 py-3 text-sm font-semibold text-[#161412] transition-colors hover:bg-[#F3A033] whitespace-nowrap cursor-pointer"
                   >
                     <MapIcon className="h-4 w-4" />
-                    <span>Open Rail Map (M)</span>
+                    <span>Open Live Rail Map (M)</span>
                   </button>
                 )}
               </div>
             </>
           )}
 
-          {/* PILLAGER — RUSTBELT SWITCHYARD */}
+          {/* PILLAGER — RUSTBELT SWITCHYARD (980m) */}
           {loc.npcId === 'pillager' && (
             <>
               <div className="rounded-md border border-[#F2EDE4]/10 bg-[#201E1C] p-5">
@@ -149,9 +153,9 @@ export function LocationInteractModal({
                 <p className="mt-3 text-sm leading-relaxed text-[#E5DFD5]">
                   {hud.crew.pillagerAboard
                     ? stockedWarehouses.length > 0
-                      ? `"Got my crowbar and breach charges ready. There ${stockedWarehouses.length === 1 ? 'is' : 'are'} ${stockedWarehouses.length} stocked warehouse${stockedWarehouses.length === 1 ? '' : 's'} waiting on the rail network—haul us over there and we'll clean 'em out."`
-                      : `"We cleaned out every vault on the line for now. Survive a couple more waves and fresh scavenger convoys will restock the depots."`
-                    : `"Picking brass coins off dead shamblers won't buy you heavy armor or flak cannons. Take me aboard your locomotive and I'll pry open every locked supply warehouse along the tracks—Ironworks, Old Foundry, even the Blackwater Munitions Vault."`}
+                      ? `"Got my crowbar and breach charges ready. There ${stockedWarehouses.length === 1 ? 'is' : 'are'} ${stockedWarehouses.length} stocked warehouse${stockedWarehouses.length === 1 ? '' : 's'} along the line—drive us up to their loading docks during intermission and we'll clean 'em out."`
+                      : `"We emptied every vault on the corridor for now. Survive a couple more waves and fresh stashes will show up on the chart."`
+                    : `"Picking pocket brass off shamblers won't fund boiler armor or heavy flak guns. Take me aboard your footplate and I'll pry open every locked supply warehouse along the tracks—reverse west to Ironworks (680m) or push east toward Old Foundry (1,640m), Cinder Ridge (1,980m), and Blackwater Vault (2,350m)."`}
                 </p>
               </div>
 
@@ -172,14 +176,14 @@ export function LocationInteractModal({
                     className="inline-flex flex-1 items-center justify-center gap-2 rounded-md bg-[#E89020] px-5 py-3 text-sm font-semibold text-[#161412] transition-colors hover:bg-[#F3A033] whitespace-nowrap cursor-pointer"
                   >
                     <MapIcon className="h-4 w-4" />
-                    <span>Chart Route to a Warehouse (M)</span>
+                    <span>Check Warehouse Positions on Map (M)</span>
                   </button>
                 )}
               </div>
             </>
           )}
 
-          {/* MECHANIC — SIGNALMAN'S SHED */}
+          {/* MECHANIC — SIGNALMAN'S SHED (1320m) */}
           {loc.npcId === 'mechanic' && (
             <>
               <div className="rounded-md border border-[#F2EDE4]/10 bg-[#201E1C] p-5">
@@ -188,7 +192,7 @@ export function LocationInteractModal({
                   <span>Hilda Greaves · Railway Mechanic</span>
                 </div>
                 <p className="mt-3 text-sm leading-relaxed text-[#E5DFD5]">
-                  {`"An original Brighton E2—haven't seen side tanks like that since before the collapse. Pull under my gantry during intermissions and I'll patch your boiler at half price and top up your steam pressure for free."`}
+                  {`"An original Brighton E2—haven't seen side tanks like that since before the collapse. Pull under my gantry during intermissions and I'll patch your hull at half price and top up your steam pressure for free."`}
                 </p>
               </div>
 
@@ -263,14 +267,16 @@ export function LocationInteractModal({
                   <WrenchIcon className="h-3.5 w-3.5" />
                   <span>Open Full Workshop (B)</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={onOpenMap}
-                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-md border border-[#F2EDE4]/15 bg-[#242220] px-4 py-2.5 text-xs font-semibold text-[#F2EDE4] transition-colors hover:border-[#E89020]/50 whitespace-nowrap cursor-pointer"
-                >
-                  <MapIcon className="h-3.5 w-3.5" />
-                  <span>Open Rail Map (M)</span>
-                </button>
+                {hud.crew.survivorAboard && (
+                  <button
+                    type="button"
+                    onClick={onOpenMap}
+                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-md border border-[#F2EDE4]/15 bg-[#242220] px-4 py-2.5 text-xs font-semibold text-[#F2EDE4] transition-colors hover:border-[#E89020]/50 whitespace-nowrap cursor-pointer"
+                  >
+                    <MapIcon className="h-3.5 w-3.5" />
+                    <span>Open Rail Map (M)</span>
+                  </button>
+                )}
               </div>
             </>
           )}
@@ -303,8 +309,8 @@ export function LocationInteractModal({
                       <span>Tier {loc.warehouseTier} Supply Vault</span>
                     </div>
                     <span className="font-mono text-xs text-[#C7BEB0] tabular-nums">
-                      Haul: {(loc.warehouseLootMin ?? 150) + waveLootBonus} –{' '}
-                      {(loc.warehouseLootMax ?? 200) + waveLootBonus} Coins
+                      Haul: {(loc.warehouseLootMin ?? 155) + waveLootBonus} –{' '}
+                      {(loc.warehouseLootMax ?? 210) + waveLootBonus} Coins
                     </span>
                   </div>
 
@@ -316,10 +322,10 @@ export function LocationInteractModal({
                     <div className="mt-4 flex items-start gap-2 rounded-md border border-[#E89020]/30 bg-[#262018] p-3 text-xs leading-relaxed text-[#E6CFA8]">
                       <LockIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#E89020]" />
                       <span>
-                        The steel shutters are reinforced and padlocked. Travel
-                        to <strong>Rustbelt Switchyard</strong> and recruit the{' '}
-                        <strong>Pillager</strong> so he can breach warehouses
-                        for you.
+                        The steel shutters are reinforced and padlocked. Drive
+                        east to <strong>Rustbelt Switchyard (980 m)</strong> and
+                        recruit the <strong>Pillager</strong> during an
+                        intermission so he can breach warehouses for you.
                       </span>
                     </div>
                   )}
@@ -331,23 +337,25 @@ export function LocationInteractModal({
                       <span className="font-mono text-[#F5BE49]">
                         {restockWavesLeft} wave{restockWavesLeft === 1 ? '' : 's'}
                       </span>
-                      .
+                      . Drive further down the line to hit another stocked depot.
                     </div>
                   )}
                 </div>
               )}
 
               <div className="flex flex-wrap items-center gap-3">
-                {hud.crew.pillagerAboard && currentStocked && !hud.lastRaidSummary && (
-                  <button
-                    type="button"
-                    onClick={onRaidWarehouse}
-                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-md bg-[#E89020] px-5 py-3 text-sm font-semibold text-[#161412] transition-colors hover:bg-[#F3A033] whitespace-nowrap cursor-pointer"
-                  >
-                    <PackageIcon className="h-4 w-4" />
-                    <span>Raid Warehouse with Pillager</span>
-                  </button>
-                )}
+                {hud.crew.pillagerAboard &&
+                  currentStocked &&
+                  !hud.lastRaidSummary && (
+                    <button
+                      type="button"
+                      onClick={onRaidWarehouse}
+                      className="inline-flex flex-1 items-center justify-center gap-2 rounded-md bg-[#E89020] px-5 py-3 text-sm font-semibold text-[#161412] transition-colors hover:bg-[#F3A033] whitespace-nowrap cursor-pointer"
+                    >
+                      <PackageIcon className="h-4 w-4" />
+                      <span>Raid Warehouse with Pillager</span>
+                    </button>
+                  )}
 
                 <button
                   type="button"
@@ -358,14 +366,16 @@ export function LocationInteractModal({
                   <span>Spend Coins in Workshop (B)</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={onOpenMap}
-                  className="inline-flex items-center justify-center gap-2 rounded-md border border-[#F2EDE4]/15 bg-[#242220] px-4 py-3 text-sm font-semibold text-[#F2EDE4] transition-colors hover:border-[#E89020]/50 whitespace-nowrap cursor-pointer"
-                >
-                  <MapIcon className="h-4 w-4" />
-                  <span>Rail Map (M)</span>
-                </button>
+                {hud.crew.survivorAboard && (
+                  <button
+                    type="button"
+                    onClick={onOpenMap}
+                    className="inline-flex items-center justify-center gap-2 rounded-md border border-[#F2EDE4]/15 bg-[#242220] px-4 py-3 text-sm font-semibold text-[#F2EDE4] transition-colors hover:border-[#E89020]/50 whitespace-nowrap cursor-pointer"
+                  >
+                    <MapIcon className="h-4 w-4" />
+                    <span>Rail Map (M)</span>
+                  </button>
+                )}
               </div>
             </>
           )}

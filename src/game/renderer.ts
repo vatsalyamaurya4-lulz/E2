@@ -11,12 +11,14 @@ export interface RenderLandmark {
   x: number;
   locationId: LocationId;
   locationName: string;
+  distanceMeters: number;
   kind: LocationKind;
   npcId?: NpcId;
   npcPresent: boolean;
   warehouseStocked: boolean;
   pillagerAboard: boolean;
   intermissionActive: boolean;
+  inRange: boolean;
   promptText: string | null;
 }
 
@@ -134,7 +136,9 @@ export interface RenderState {
   shakeY: number;
   groundTint: string;
   dustTint: string;
-  landmark: RenderLandmark | null;
+  trackMinX: number;
+  trackMaxX: number;
+  landmarks: RenderLandmark[];
   time: number;
   train: RenderTrain;
   zombies: RenderZombie[];
@@ -179,11 +183,12 @@ export function renderGameScene(
   const viewBottom = state.cameraY + height * 0.65;
 
   drawWastelandGround(ctx, viewLeft, viewRight, viewTop, viewBottom, state.dustTint);
-  drawRailwayTrack(ctx, viewLeft, viewRight);
+  drawRailwayTrack(ctx, viewLeft, viewRight, state.trackMinX, state.trackMaxX);
+  drawMileposts(ctx, viewLeft, viewRight, state.trackMaxX);
   drawDecals(ctx, state.decals, viewLeft, viewRight);
-  drawWastelandProps(ctx, viewLeft, viewRight, state.landmark?.x ?? null);
-  if (state.landmark) {
-    drawLocationLandmark(ctx, state.landmark, state.time, viewLeft, viewRight);
+  drawWastelandProps(ctx, viewLeft, viewRight, state.landmarks);
+  for (const lm of state.landmarks) {
+    drawLocationLandmark(ctx, lm, state.time, viewLeft, viewRight);
   }
   drawObstacles(ctx, state.obstacles);
   drawCoins(ctx, state.coins, state.time);
@@ -274,28 +279,33 @@ function drawWastelandGround(
 function drawRailwayTrack(
   ctx: CanvasRenderingContext2D,
   viewLeft: number,
-  viewRight: number
+  viewRight: number,
+  trackMinX: number,
+  trackMaxX: number
 ) {
-  const span = viewRight - viewLeft;
+  const clampedLeft = Math.max(viewLeft, trackMinX - 80);
+  const clampedRight = Math.min(viewRight, trackMaxX + 120);
+  if (clampedRight <= clampedLeft) return;
+  const span = clampedRight - clampedLeft;
 
   // Raised gravel ballast embankment
   ctx.fillStyle = '#22201E';
-  ctx.fillRect(viewLeft, -66, span, 132);
+  ctx.fillRect(clampedLeft, -66, span, 132);
 
   // Inner crushed ballast bed
   ctx.fillStyle = '#312E2A';
-  ctx.fillRect(viewLeft, -54, span, 108);
+  ctx.fillRect(clampedLeft, -54, span, 108);
 
   // Subtle shoulder lines
   ctx.fillStyle = 'rgba(255, 240, 220, 0.04)';
-  ctx.fillRect(viewLeft, -54, span, 3);
-  ctx.fillRect(viewLeft, 51, span, 3);
+  ctx.fillRect(clampedLeft, -54, span, 3);
+  ctx.fillRect(clampedLeft, 51, span, 3);
 
   // Ballast gravel speckles
   const gravelStep = 40;
-  const gStart = Math.floor(viewLeft / gravelStep) * gravelStep;
+  const gStart = Math.floor(clampedLeft / gravelStep) * gravelStep;
   ctx.fillStyle = 'rgba(18, 16, 14, 0.45)';
-  for (let gx = gStart; gx < viewRight; gx += gravelStep) {
+  for (let gx = gStart; gx < clampedRight; gx += gravelStep) {
     const h = hash2d(gx * 0.13);
     ctx.fillRect(gx + h * 18, -48 + h * 92, 5, 3);
     ctx.fillRect(gx + (1 - h) * 24, -44 + hash2d(gx * 0.29) * 86, 4, 2);
@@ -303,8 +313,8 @@ function drawRailwayTrack(
 
   // Wooden railway sleepers (ties)
   const tieSpacing = 28;
-  const firstTie = Math.floor(viewLeft / tieSpacing) * tieSpacing;
-  for (let x = firstTie; x < viewRight; x += tieSpacing) {
+  const firstTie = Math.floor(clampedLeft / tieSpacing) * tieSpacing;
+  for (let x = firstTie; x < clampedRight; x += tieSpacing) {
     const jitter = (hash2d(x * 0.07) - 0.5) * 2.2;
     ctx.fillStyle = '#1E1813';
     ctx.fillRect(x - 4, -43 + jitter, 11, 86);
@@ -319,26 +329,65 @@ function drawRailwayTrack(
   // Twin heavy steel rails (top & bottom)
   const railYs = [-29, 29];
   for (const ry of railYs) {
-    // Rail shadow
     ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
-    ctx.fillRect(viewLeft, ry + 2, span, 5);
-    // Oxidized steel rail web
+    ctx.fillRect(clampedLeft, ry + 2, span, 5);
     ctx.fillStyle = '#5C4A3D';
-    ctx.fillRect(viewLeft, ry - 3, span, 6);
-    // Polished steel running head
+    ctx.fillRect(clampedLeft, ry - 3, span, 6);
     ctx.fillStyle = '#9BA2A6';
-    ctx.fillRect(viewLeft, ry - 1.5, span, 3);
-    // Bright metallic specular glint
+    ctx.fillRect(clampedLeft, ry - 1.5, span, 3);
     ctx.fillStyle = 'rgba(255, 248, 235, 0.35)';
-    ctx.fillRect(viewLeft, ry - 1.5, span, 1);
+    ctx.fillRect(clampedLeft, ry - 1.5, span, 1);
   }
+
+  // Heavy timber & red-steel railway buffer stops at West and East terminus
+  for (const endX of [trackMinX - 88, trackMaxX + 102]) {
+    if (endX + 40 < viewLeft || endX - 40 > viewRight) continue;
+    ctx.fillStyle = '#1C1A19';
+    ctx.fillRect(endX - 10, -40, 20, 80);
+    ctx.fillStyle = '#9E2A2B';
+    ctx.fillRect(endX - 7, -36, 14, 72);
+    ctx.fillStyle = '#D9D3C7';
+    ctx.fillRect(endX - 5, -24, 10, 12);
+    ctx.fillRect(endX - 5, 12, 10, 12);
+  }
+}
+
+function drawMileposts(
+  ctx: CanvasRenderingContext2D,
+  viewLeft: number,
+  viewRight: number,
+  trackMaxX: number
+) {
+  const stepPx = 100 * 16; // every 100 meters
+  const firstPost = Math.max(0, Math.floor(viewLeft / stepPx) * stepPx);
+  const lastPost = Math.min(trackMaxX, Math.ceil(viewRight / stepPx) * stepPx);
+
+  ctx.save();
+  ctx.font = '700 10px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  for (let px = firstPost; px <= lastPost; px += stepPx) {
+    const meters = Math.round(px / 16);
+    // Small railway milepost board along southern embankment
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(px - 22, 62, 44, 18);
+    ctx.fillStyle = '#24211E';
+    ctx.fillRect(px - 23, 60, 46, 18);
+    ctx.strokeStyle = 'rgba(242, 237, 228, 0.2)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(px - 23, 60, 46, 18);
+    ctx.fillStyle = '#C9BFA9';
+    ctx.fillText(`${meters}m`, px, 69.5);
+  }
+  ctx.restore();
 }
 
 function drawWastelandProps(
   ctx: CanvasRenderingContext2D,
   viewLeft: number,
   viewRight: number,
-  landmarkX: number | null
+  landmarks: RenderLandmark[]
 ) {
   const chunkSize = 320;
   const startChunk = Math.floor(viewLeft / chunkSize) - 1;
@@ -352,8 +401,11 @@ function drawWastelandProps(
       const px = c * chunkSize + hash2d(seed + 7) * (chunkSize - 80) + 40;
       const py = side * (115 + hash2d(seed + 13) * 210);
 
-      // Keep the upper station/warehouse siding clear of random props
-      if (landmarkX !== null && side === -1 && Math.abs(px - landmarkX) < 250) {
+      // Keep every upper station/warehouse siding clear of random props
+      if (
+        side === -1 &&
+        landmarks.some((lm) => Math.abs(px - lm.x) < 250)
+      ) {
         continue;
       }
 
@@ -1612,8 +1664,13 @@ function drawLocationLandmark(
     ctx.stroke();
   }
 
-  // Trackside caution curb stripe
-  ctx.fillStyle = landmark.intermissionActive ? '#D98A2B' : '#7D684E';
+  // Trackside caution curb stripe (bright amber when in range during intermission)
+  ctx.fillStyle =
+    landmark.intermissionActive && landmark.inRange
+      ? '#F5BE49'
+      : landmark.intermissionActive
+        ? '#C27C28'
+        : '#6F5D47';
   ctx.fillRect(-134, -72, 268, 4);
 
   // Iron mooring bollards along platform edge
@@ -1829,11 +1886,13 @@ function drawLocationLandmark(
     }
   }
 
-  // Station / Warehouse world signboard during intermission
+  // Station / Warehouse world signboard
   const signLabel =
-    landmark.intermissionActive && landmark.promptText
-      ? `${landmark.locationName}  ·  ${landmark.promptText}`
-      : landmark.locationName;
+    landmark.intermissionActive && landmark.inRange && landmark.promptText
+      ? `${landmark.locationName} (${landmark.distanceMeters}m)  ·  ${landmark.promptText}`
+      : landmark.intermissionActive
+        ? `${landmark.locationName} (${landmark.distanceMeters}m)  ·  Pull Alongside`
+        : `${landmark.locationName} (${landmark.distanceMeters}m)`;
 
   ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
   const textW = ctx.measureText(signLabel).width;
@@ -1844,13 +1903,21 @@ function drawLocationLandmark(
   ctx.fillStyle = 'rgba(20, 18, 17, 0.92)';
   roundRect(ctx, -boxW / 2, boxY, boxW, boxH, 5);
   ctx.fill();
-  ctx.strokeStyle = landmark.intermissionActive
-    ? 'rgba(232, 144, 32, 0.65)'
-    : 'rgba(242, 237, 228, 0.16)';
+  ctx.strokeStyle =
+    landmark.intermissionActive && landmark.inRange
+      ? 'rgba(245, 190, 73, 0.85)'
+      : landmark.intermissionActive
+        ? 'rgba(232, 144, 32, 0.45)'
+        : 'rgba(242, 237, 228, 0.16)';
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
-  ctx.fillStyle = landmark.intermissionActive ? '#F7D388' : '#CFC6B8';
+  ctx.fillStyle =
+    landmark.intermissionActive && landmark.inRange
+      ? '#F7D388'
+      : landmark.intermissionActive
+        ? '#E2CCA2'
+        : '#CFC6B8';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(signLabel, 0, boxY + boxH / 2 + 0.5);

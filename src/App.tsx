@@ -339,8 +339,8 @@ function IronLineGame({
     engineRef.current?.openInteract();
   }, []);
 
-  const handleTravel = useCallback((targetId: LocationId) => {
-    engineRef.current?.travelToLocation(targetId);
+  const handleSetWaypoint = useCallback((targetId: LocationId | null) => {
+    engineRef.current?.setWaypoint(targetId);
   }, []);
 
   const handleRecruitSurvivor = useCallback(() => {
@@ -411,12 +411,12 @@ function IronLineGame({
         <WorldMapModal
           hud={hud}
           onClose={handleCloseWorkshop}
-          onTravel={handleTravel}
+          onSetWaypoint={handleSetWaypoint}
           onInteractHere={handleOpenInteract}
         />
       )}
 
-      {gameState === 'INTERACT' && (
+      {gameState === 'INTERACT' && hud.nearbyLocationId && (
         <LocationInteractModal
           hud={hud}
           onClose={handleCloseWorkshop}
