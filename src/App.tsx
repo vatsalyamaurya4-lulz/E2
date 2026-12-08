@@ -351,6 +351,42 @@ function IronLineGame({
     engineRef.current?.recruitPillager();
   }, []);
 
+  const handleRecruitOrdnance = useCallback(() => {
+    engineRef.current?.recruitOrdnance();
+  }, []);
+
+  const handleOrdnanceResupply = useCallback(() => {
+    engineRef.current?.useOrdnanceResupply();
+  }, []);
+
+  const handleRecruitMedic = useCallback(() => {
+    engineRef.current?.recruitMedic();
+  }, []);
+
+  const handleMedicPatch = useCallback(() => {
+    engineRef.current?.useMedicEmergencyPatch();
+  }, []);
+
+  const handleClaimHopeTownDaily = useCallback((choice: 'coins' | 'goods') => {
+    engineRef.current?.claimHopeTownDaily(choice);
+  }, []);
+
+  const handleFortifyHopeTown = useCallback(() => {
+    engineRef.current?.fortifyHopeTown();
+  }, []);
+
+  const handleAcceptCargo = useCallback((contractId: string) => {
+    engineRef.current?.acceptCargoContract(contractId);
+  }, []);
+
+  const handleDeliverCargo = useCallback(() => {
+    engineRef.current?.deliverCargoAtNearbyTown();
+  }, []);
+
+  const handleAbandonCargo = useCallback((contractId: string) => {
+    engineRef.current?.abandonCargo(contractId);
+  }, []);
+
   const handleRaidWarehouse = useCallback(() => {
     engineRef.current?.raidCurrentWarehouse();
   }, []);
@@ -422,6 +458,15 @@ function IronLineGame({
           onClose={handleCloseWorkshop}
           onRecruitSurvivor={handleRecruitSurvivor}
           onRecruitPillager={handleRecruitPillager}
+          onRecruitOrdnance={handleRecruitOrdnance}
+          onOrdnanceResupply={handleOrdnanceResupply}
+          onRecruitMedic={handleRecruitMedic}
+          onMedicPatch={handleMedicPatch}
+          onClaimHopeTownDaily={handleClaimHopeTownDaily}
+          onFortifyHopeTown={handleFortifyHopeTown}
+          onAcceptCargo={handleAcceptCargo}
+          onDeliverCargo={handleDeliverCargo}
+          onAbandonCargo={handleAbandonCargo}
           onRaidWarehouse={handleRaidWarehouse}
           onMechanicRepair={handleMechanicRepair}
           onMechanicSteamTune={handleMechanicSteamTune}

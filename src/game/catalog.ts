@@ -208,18 +208,84 @@ export const TRAIN_UPGRADES: Record<TrainUpgradeId, TrainUpgradeDefinition> = {
     costs: [80, 160, 280, 440],
     effectSummary: (lvl) =>
       lvl === 0
-        ? 'Standard E2 pressure (64 km/h max)'
-        : `Lv ${lvl}: ${64 + lvl * 14} km/h max, +${lvl * 30}% Steam Blast power`,
+        ? 'Standard E2 pressure (72 km/h max)'
+        : `Lv ${lvl}: ${72 + lvl * 15} km/h max, +${lvl * 30}% Steam Blast power`,
   },
 };
 
 export const WAVE_COOLDOWN_SECONDS = 60;
+export const DAY_DURATION_SECONDS = 90;
 export const PIXELS_PER_METER = 16;
-export const TRACK_MIN_METERS = 0;
-export const TRACK_MAX_METERS = 2450;
-export const TRACK_MIN_X = -240;
-export const TRACK_MAX_X = TRACK_MAX_METERS * PIXELS_PER_METER;
-export const STATION_INTERACT_RADIUS = 255;
+export const LOOP_CIRCUMFERENCE_METERS = 7200;
+export const LOOP_CIRCUMFERENCE_PX =
+  LOOP_CIRCUMFERENCE_METERS * PIXELS_PER_METER;
+export const STATION_INTERACT_RADIUS = 265;
+export const MAX_ACTIVE_CARGO = 2;
+export const HOPETOWN_DEFENSE_COSTS = [280, 520, 820];
+
+// Circular SVG chart geometry (viewBox 0 0 100 100)
+export const RING_CHART_CX = 50;
+export const RING_CHART_CY = 50;
+export const RING_CHART_R = 37;
+
+export function wrapMeters(meters: number): number {
+  const m = meters % LOOP_CIRCUMFERENCE_METERS;
+  return m < 0 ? m + LOOP_CIRCUMFERENCE_METERS : m;
+}
+
+export function wrapPx(px: number): number {
+  const w = px % LOOP_CIRCUMFERENCE_PX;
+  return w < 0 ? w + LOOP_CIRCUMFERENCE_PX : w;
+}
+
+/**
+ * Shortest signed distance in pixels from `fromPx` to `targetModPx` around the circular loop.
+ * Positive = Clockwise (drive D), Negative = Counter-Clockwise (reverse A).
+ */
+export function signedRingDeltaPx(fromPx: number, targetModPx: number): number {
+  const fromMod = wrapPx(fromPx);
+  let delta = targetModPx - fromMod;
+  const half = LOOP_CIRCUMFERENCE_PX * 0.5;
+  if (delta > half) delta -= LOOP_CIRCUMFERENCE_PX;
+  if (delta < -half) delta += LOOP_CIRCUMFERENCE_PX;
+  return delta;
+}
+
+/**
+ * Shortest signed distance in meters from `fromMeters` to `targetMeters` around the 7,200m ring.
+ * Positive = Clockwise (drive D), Negative = Counter-Clockwise (reverse A).
+ */
+export function signedRingDeltaMeters(
+  fromMeters: number,
+  targetMeters: number
+): number {
+  const a = wrapMeters(fromMeters);
+  const b = wrapMeters(targetMeters);
+  let delta = b - a;
+  const half = LOOP_CIRCUMFERENCE_METERS * 0.5;
+  if (delta > half) delta -= LOOP_CIRCUMFERENCE_METERS;
+  if (delta < -half) delta += LOOP_CIRCUMFERENCE_METERS;
+  return Math.round(delta);
+}
+
+/**
+ * Projects a meter position along the 7,200m ring onto the circular SVG map.
+ * 0m (Ashlands Railhead Spawn) sits at 12 o'clock (-PI/2) and proceeds clockwise.
+ */
+export function getRingChartCoords(
+  meters: number,
+  radiusOffset = 0
+): { x: number; y: number; angleRad: number } {
+  const wrapped = wrapMeters(meters);
+  const angleRad =
+    -Math.PI / 2 + (wrapped / LOOP_CIRCUMFERENCE_METERS) * Math.PI * 2;
+  const r = RING_CHART_R + radiusOffset;
+  return {
+    x: RING_CHART_CX + Math.cos(angleRad) * r,
+    y: RING_CHART_CY + Math.sin(angleRad) * r,
+    angleRad,
+  };
+}
 
 export function getWaveZombieCount(wave: number): number {
   return 10 + Math.max(0, wave - 1) * 4;
@@ -227,168 +293,280 @@ export function getWaveZombieCount(wave: number): number {
 
 export const LOCATION_ORDER: LocationId[] = [
   'ashford_siding',
+  'millbrook_town',
   'ironworks_warehouse',
   'rustbelt_switchyard',
+  'redwater_town',
   'signalman_outpost',
+  'coalridge_town',
   'foundry_warehouse',
+  'hopetown',
+  'bramblewood_town',
   'cinder_warehouse',
+  'ordnance_outpost',
+  'saltflats_town',
   'blackwater_warehouse',
+  'pinecrest_town',
+  'clinic_outpost',
 ];
 
+export const TRADING_TOWN_IDS: LocationId[] = [
+  'millbrook_town',
+  'redwater_town',
+  'coalridge_town',
+  'bramblewood_town',
+  'saltflats_town',
+  'pinecrest_town',
+];
+
+function makeLocation(
+  def: Omit<MapLocationDefinition, 'worldX' | 'mapX' | 'mapY'>
+): MapLocationDefinition {
+  const pt = getRingChartCoords(def.distanceMeters);
+  return {
+    ...def,
+    worldX: def.distanceMeters * PIXELS_PER_METER,
+    mapX: pt.x,
+    mapY: pt.y,
+  };
+}
+
 export const LOCATIONS: Record<LocationId, MapLocationDefinition> = {
-  ashford_siding: {
+  ashford_siding: makeLocation({
     id: 'ashford_siding',
     name: 'Ashford Signal Box',
-    subtitle: '320 m East · Outpost',
+    subtitle: '360 m · Rail Outpost',
     kind: 'outpost',
-    distanceMeters: 320,
-    worldX: 320 * PIXELS_PER_METER,
-    mapX: 19,
-    mapY: 66,
+    distanceMeters: 360,
     groundTint: '#2E2B27',
     dustTint: '#3A3530',
     description:
-      'A weathered brick signal box three hundred meters down the line from spawn. A stranded rail surveyor signals from the timber platform.',
+      'A weathered brick signal box along the northern curve of the ring. A stranded rail surveyor signals from the timber platform.',
     npcId: 'survivor',
     npcName: 'Eli Vance',
-    npcRole: 'Survivor · Rail Navigator',
-  },
-  ironworks_warehouse: {
+    npcRole: 'Survivor · Ring Navigator',
+  }),
+  millbrook_town: makeLocation({
+    id: 'millbrook_town',
+    name: 'Millbrook Crossing',
+    subtitle: '780 m · Trading Town',
+    kind: 'town',
+    distanceMeters: 780,
+    groundTint: '#2C2D27',
+    dustTint: '#393B32',
+    description:
+      'A fortified timber-mill settlement built beside the old canal trestle. Merchants pay top brass to haul milled planks and grain around the ring.',
+    npcId: 'merchant',
+    npcName: 'Clara Finch',
+    npcRole: 'Stationmaster · Freight Broker',
+    townSpecialtyGoods: ['Milled Timber Beams', 'Sealed Grain Sacks'],
+  }),
+  ironworks_warehouse: makeLocation({
     id: 'ironworks_warehouse',
     name: 'Ironworks Freight Depot',
-    subtitle: '680 m East · Tier 1 Warehouse',
+    subtitle: '1,180 m · Tier 1 Warehouse',
     kind: 'warehouse',
-    distanceMeters: 680,
-    worldX: 680 * PIXELS_PER_METER,
-    mapX: 32,
-    mapY: 36,
+    distanceMeters: 1180,
     groundTint: '#2A2C2A',
     dustTint: '#363A36',
     description:
       'Padlocked corrugated freight bays stacked with pre-collapse brass fittings, copper wire, and company payroll strongboxes.',
     warehouseTier: 1,
-    warehouseLootMin: 155,
-    warehouseLootMax: 210,
+    warehouseLootMin: 170,
+    warehouseLootMax: 230,
     warehouseRestockWaves: 2,
-  },
-  rustbelt_switchyard: {
+  }),
+  rustbelt_switchyard: makeLocation({
     id: 'rustbelt_switchyard',
     name: 'Rustbelt Switchyard',
-    subtitle: '980 m East · Outpost',
+    subtitle: '1,560 m · Raider Outpost',
     kind: 'outpost',
-    distanceMeters: 980,
-    worldX: 980 * PIXELS_PER_METER,
-    mapX: 46,
-    mapY: 22,
+    distanceMeters: 1560,
     groundTint: '#312A24',
     dustTint: '#41352C',
     description:
-      'A sprawling junction of derailed boxcars nearly a kilometer out. A seasoned lockbreaker camps beside an oil-drum fire.',
+      'A sprawling eastern junction of derailed boxcars. A seasoned lockbreaker camps beside an oil-drum fire.',
     npcId: 'pillager',
     npcName: 'Krag Rusk',
     npcRole: 'Pillager · Warehouse Raider',
-  },
-  signalman_outpost: {
+  }),
+  redwater_town: makeLocation({
+    id: 'redwater_town',
+    name: 'Redwater Junction',
+    subtitle: '2,020 m · Trading Town',
+    kind: 'town',
+    distanceMeters: 2020,
+    groundTint: '#312926',
+    dustTint: '#423632',
+    description:
+      'An iron-oxide pump town perched over deep artesian wells. Trades heavy copper piping and pressure valves with every town on the circuit.',
+    npcId: 'merchant',
+    npcName: 'Tomas Hale',
+    npcRole: 'Dispatcher · Waterworks Guild',
+    townSpecialtyGoods: ['Copper Pump Tubing', 'Brass Boiler Valves'],
+  }),
+  signalman_outpost: makeLocation({
     id: 'signalman_outpost',
     name: "Signalman's Shed",
-    subtitle: '1,320 m East · Repair Outpost',
+    subtitle: '2,460 m · Repair Outpost',
     kind: 'outpost',
-    distanceMeters: 1320,
-    worldX: 1320 * PIXELS_PER_METER,
-    mapX: 58,
-    mapY: 54,
+    distanceMeters: 2460,
     groundTint: '#292B28',
     dustTint: '#353933',
     description:
-      'A mid-line stone locomotive shed with an overhead hoist and pressurized boiler valves manned by a veteran railway mechanic.',
+      'A stone locomotive shed on the southeast arc with an overhead hoist and pressurized boiler valves manned by a veteran railway mechanic.',
     npcId: 'mechanic',
     npcName: 'Hilda Greaves',
     npcRole: 'Mechanic · Field Repairs',
-  },
-  foundry_warehouse: {
+  }),
+  coalridge_town: makeLocation({
+    id: 'coalridge_town',
+    name: 'Coalridge Township',
+    subtitle: '2,900 m · Trading Town',
+    kind: 'town',
+    distanceMeters: 2900,
+    groundTint: '#262524',
+    dustTint: '#353230',
+    description:
+      'A soot-stained mining town cut into black shale hills. Pays 800–1,000 coins to locomotive crews willing to haul anthracite coal and iron ingots.',
+    npcId: 'merchant',
+    npcName: 'Gideon Moss',
+    npcRole: 'Foreman · Mining Syndicate',
+    townSpecialtyGoods: ['Anthracite Coal Crates', 'Smelted Iron Ingots'],
+  }),
+  foundry_warehouse: makeLocation({
     id: 'foundry_warehouse',
     name: 'Old Foundry Cold-Storage',
-    subtitle: '1,640 m East · Tier 2 Warehouse',
+    subtitle: '3,360 m · Tier 2 Warehouse',
     kind: 'warehouse',
-    distanceMeters: 1640,
-    worldX: 1640 * PIXELS_PER_METER,
-    mapX: 72,
-    mapY: 74,
+    distanceMeters: 3360,
     groundTint: '#2F2724',
     dustTint: '#3F332E',
     description:
-      'Reinforced foundry storage vaults along the eastern industrial belt. Heavy shutter gates guard valuable bullion and rail parts.',
+      'Reinforced foundry storage vaults along the southern industrial belt. Heavy shutter gates guard valuable bullion and rail parts.',
     warehouseTier: 2,
-    warehouseLootMin: 250,
-    warehouseLootMax: 330,
+    warehouseLootMin: 260,
+    warehouseLootMax: 345,
     warehouseRestockWaves: 2,
-  },
-  cinder_warehouse: {
+  }),
+  hopetown: makeLocation({
+    id: 'hopetown',
+    name: 'HopeTown',
+    subtitle: '3,760 m · Sheltered Sanctuary',
+    kind: 'hopetown',
+    distanceMeters: 3760,
+    groundTint: '#2A2C2E',
+    dustTint: '#393C3F',
+    description:
+      'A scarred civilian refuge at the southern crown of the ring. Its outer blast walls and sandbag lines lie shattered from past sieges, and townspeople shelter inside concrete bunkers—yet every day they pool brass coins and relief goods for any friendly locomotive that passes.',
+    npcId: 'warden',
+    npcName: 'Mayor Evelyn Brooks',
+    npcRole: 'HopeTown Warden · Daily Supplies',
+  }),
+  bramblewood_town: makeLocation({
+    id: 'bramblewood_town',
+    name: 'Bramblewood Halt',
+    subtitle: '4,240 m · Trading Town',
+    kind: 'town',
+    distanceMeters: 4240,
+    groundTint: '#272C26',
+    dustTint: '#343D33',
+    description:
+      'A terraced greenhouse village wrapped in thorn hedges southwest of HopeTown. Exports filtered water barrels and medicinal herb chests.',
+    npcId: 'merchant',
+    npcName: 'Nadia Okafor',
+    npcRole: 'Merchant · Apothecary Yard',
+    townSpecialtyGoods: ['Medicinal Herb Chests', 'Filtered Water Casks'],
+  }),
+  cinder_warehouse: makeLocation({
     id: 'cinder_warehouse',
     name: 'Cinder Ridge Freight Yard',
-    subtitle: '1,980 m East · Tier 2 Warehouse',
+    subtitle: '4,680 m · Tier 2 Warehouse',
     kind: 'warehouse',
-    distanceMeters: 1980,
-    worldX: 1980 * PIXELS_PER_METER,
-    mapX: 84,
-    mapY: 46,
+    distanceMeters: 4680,
     groundTint: '#2D2826',
     dustTint: '#3D3532',
     description:
       'High-ground freight sidings overlooking ash ravines. Sealed supply wagons hold salvageable brass, shells, and boiler valves.',
     warehouseTier: 2,
-    warehouseLootMin: 300,
-    warehouseLootMax: 385,
+    warehouseLootMin: 320,
+    warehouseLootMax: 410,
     warehouseRestockWaves: 2,
-  },
-  blackwater_warehouse: {
+  }),
+  ordnance_outpost: makeLocation({
+    id: 'ordnance_outpost',
+    name: 'Ordnance Bunker',
+    subtitle: '5,100 m · Military Outpost',
+    kind: 'outpost',
+    distanceMeters: 5100,
+    groundTint: '#27282A',
+    dustTint: '#35373B',
+    description:
+      'A reinforced artillery casemate guarding the western rail curve. A former railway armorer maintains spare magazines and rapid-load racks.',
+    npcId: 'ordnance',
+    npcName: 'Sgt. Victor Korr',
+    npcRole: 'Armorer · Reload & Damage Crew',
+  }),
+  saltflats_town: makeLocation({
+    id: 'saltflats_town',
+    name: 'Saltflats Market',
+    subtitle: '5,520 m · Trading Town',
+    kind: 'town',
+    distanceMeters: 5520,
+    groundTint: '#302E29',
+    dustTint: '#423E36',
+    description:
+      'A windswept alkali rail bazaar where dry-cured rations and industrial salt sacks are loaded onto armored freight tenders.',
+    npcId: 'merchant',
+    npcName: 'Marek Novak',
+    npcRole: 'Broker · Saltflats Exchange',
+    townSpecialtyGoods: ['Cured Ration Tins', 'Industrial Salt Sacks'],
+  }),
+  blackwater_warehouse: makeLocation({
     id: 'blackwater_warehouse',
     name: 'Blackwater Munitions Vault',
-    subtitle: '2,350 m East · Tier 3 Warehouse',
+    subtitle: '5,960 m · Tier 3 Warehouse',
     kind: 'warehouse',
-    distanceMeters: 2350,
-    worldX: 2350 * PIXELS_PER_METER,
-    mapX: 92,
-    mapY: 22,
+    distanceMeters: 5960,
     groundTint: '#25292E',
     dustTint: '#323840',
     description:
-      'The armored military railhead bunker at the far eastern terminus. Stores the largest war-chest coin haul and full ordnance restocks.',
+      'An armored military railhead bunker along the northwest curve. Stores the largest war-chest coin haul and full ordnance restocks.',
     warehouseTier: 3,
-    warehouseLootMin: 420,
-    warehouseLootMax: 520,
+    warehouseLootMin: 440,
+    warehouseLootMax: 550,
     warehouseRestockWaves: 3,
-  },
+  }),
+  pinecrest_town: makeLocation({
+    id: 'pinecrest_town',
+    name: 'Pinecrest Depot',
+    subtitle: '6,380 m · Trading Town',
+    kind: 'town',
+    distanceMeters: 6380,
+    groundTint: '#272B29',
+    dustTint: '#353B38',
+    description:
+      'A highland logging and machine-tool town perched on the northwest ridge. Contracts high-paying deliveries of refined oil and precision gauges.',
+    npcId: 'merchant',
+    npcName: 'Eleanor Ward',
+    npcRole: 'Factor · Ridge Machine Works',
+    townSpecialtyGoods: ['Refined Lubricant Oil', 'Precision Brass Tools'],
+  }),
+  clinic_outpost: makeLocation({
+    id: 'clinic_outpost',
+    name: 'St. Jude Field Clinic',
+    subtitle: '6,800 m · Medical Outpost',
+    kind: 'outpost',
+    distanceMeters: 6800,
+    groundTint: '#282C2D',
+    dustTint: '#363C3E',
+    description:
+      'A converted whitewashed hospital carriage tucked just west of the northern railhead. A wasteland medic patches hulls and crews alike.',
+    npcId: 'medic',
+    npcName: 'Dr. Mara Lind',
+    npcRole: 'Field Medic · Auto-Repair Crew',
+  }),
 };
-
-// Ordered route anchors along the 0..2450m railway for plotting the live E2 marker on the SVG map
-export const ROUTE_CHART_POINTS: Array<{ meters: number; x: number; y: number }> = [
-  { meters: 0, x: 7, y: 78 },
-  ...LOCATION_ORDER.map((id) => ({
-    meters: LOCATIONS[id].distanceMeters,
-    x: LOCATIONS[id].mapX,
-    y: LOCATIONS[id].mapY,
-  })),
-  { meters: TRACK_MAX_METERS, x: 95, y: 15 },
-];
-
-export function getChartCoordsAtMeters(meters: number): { x: number; y: number } {
-  const clamped = Math.max(0, Math.min(TRACK_MAX_METERS, meters));
-  for (let i = 0; i < ROUTE_CHART_POINTS.length - 1; i++) {
-    const a = ROUTE_CHART_POINTS[i];
-    const b = ROUTE_CHART_POINTS[i + 1];
-    if (clamped >= a.meters && clamped <= b.meters) {
-      const span = Math.max(1, b.meters - a.meters);
-      const t = (clamped - a.meters) / span;
-      return {
-        x: a.x + (b.x - a.x) * t,
-        y: a.y + (b.y - a.y) * t,
-      };
-    }
-  }
-  const last = ROUTE_CHART_POINTS[ROUTE_CHART_POINTS.length - 1];
-  return { x: last.x, y: last.y };
-}
 
 export function isWarehouseStocked(
   locId: LocationId,
@@ -416,17 +594,35 @@ export function getWarehouseRestockRemaining(
   return Math.max(0, restockAfter - (currentWave - status.raidedAtWave));
 }
 
-export function getWeaponStats(id: WeaponId, level: number) {
+export function calculateCargoPayout(
+  originId: LocationId,
+  destinationId: LocationId
+): number {
+  const a = LOCATIONS[originId].distanceMeters;
+  const b = LOCATIONS[destinationId].distanceMeters;
+  const dist = Math.abs(signedRingDeltaMeters(a, b));
+  // Shortest distance on a 7200m ring ranges roughly 800m..3600m -> maps cleanly to 800..1000 Coins
+  const ratio = Math.max(0, Math.min(1, (dist - 800) / 2800));
+  return Math.round((800 + ratio * 200) / 10) * 10;
+}
+
+export function getWeaponStats(
+  id: WeaponId,
+  level: number,
+  ordnanceAboard = false
+) {
   const def = WEAPONS[id];
   const lvlIndex = Math.max(0, level - 1);
+  const dmgBoost = ordnanceAboard ? 1.15 : 1;
+  const reloadScale = ordnanceAboard ? 0.75 : 1;
   return {
-    damage: def.baseDamage + def.damagePerLevel * lvlIndex,
+    damage: Math.round((def.baseDamage + def.damagePerLevel * lvlIndex) * dmgBoost),
     fireIntervalMs: Math.max(
       55,
       def.fireIntervalMs - def.fireIntervalStepMs * lvlIndex
     ),
     magSize: def.magSize + def.magPerLevel * lvlIndex,
-    reloadMs: Math.max(550, def.reloadMs - lvlIndex * 85),
+    reloadMs: Math.max(420, Math.round((def.reloadMs - lvlIndex * 85) * reloadScale)),
     pellets: def.pellets + (id === 'shotgun' && level >= 3 ? level - 2 : 0),
     pierce: def.pierce + (id === 'rifle' && level >= 3 ? level - 2 : 0),
     explosiveRadius:

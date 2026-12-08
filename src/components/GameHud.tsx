@@ -4,6 +4,7 @@ import {
   LockIcon,
   MapIcon,
   PauseIcon,
+  TruckIcon,
   UserIcon,
   VolumeOffIcon,
   VolumeOnIcon,
@@ -11,6 +12,7 @@ import {
 } from './Icons';
 import {
   LOCATIONS,
+  signedRingDeltaMeters,
   TRAIN_UPGRADE_ORDER,
   TRAIN_UPGRADES,
   WEAPON_ORDER,
@@ -78,28 +80,56 @@ export function GameHud({
   const steamReady = hud.steamCharge >= 100;
 
   const compassInfo = (() => {
-    if (!hud.crew.survivorAboard && hud.trainPositionMeters < 310) {
-      const dist = Math.max(0, LOCATIONS.ashford_siding.distanceMeters - hud.trainPositionMeters);
-      return {
-        label: 'Radio Signal',
-        target: LOCATIONS.ashford_siding.name,
-        bearing: `${dist} m East →`,
-      };
+    if (!hud.crew.survivorAboard) {
+      const delta = signedRingDeltaMeters(
+        hud.trainPositionMeters,
+        LOCATIONS.ashford_siding.distanceMeters
+      );
+      if (Math.abs(delta) > 15) {
+        return {
+          kind: 'signal' as const,
+          label: 'Radio Signal',
+          target: LOCATIONS.ashford_siding.name,
+          bearing: `${Math.abs(delta).toLocaleString()} m ${delta >= 0 ? 'CW (D →)' : '(← A) CCW'}`,
+        };
+      }
     }
     if (hud.waypointLocationId) {
       const wp = LOCATIONS[hud.waypointLocationId];
       if (hud.nearbyLocationId === hud.waypointLocationId) {
         return {
+          kind: 'waypoint' as const,
           label: 'Waypoint Reached',
           target: wp.name,
-          bearing: 'Alongside Station',
+          bearing: 'Alongside Platform',
         };
       }
-      const delta = wp.distanceMeters - hud.trainPositionMeters;
+      const delta = signedRingDeltaMeters(
+        hud.trainPositionMeters,
+        wp.distanceMeters
+      );
       return {
+        kind: 'waypoint' as const,
         label: 'Waypoint',
         target: wp.name,
-        bearing: `${Math.abs(delta)} m ${delta >= 0 ? 'East →' : '← West'}`,
+        bearing: `${Math.abs(delta).toLocaleString()} m ${delta >= 0 ? 'CW (D →)' : '(← A) CCW'}`,
+      };
+    }
+    if (hud.activeCargo.length > 0) {
+      const cargo = hud.activeCargo[0];
+      const dest = LOCATIONS[cargo.destinationId];
+      const delta = signedRingDeltaMeters(
+        hud.trainPositionMeters,
+        dest.distanceMeters
+      );
+      return {
+        kind: 'cargo' as const,
+        label: `Cargo (+${cargo.payout})`,
+        target: `${cargo.goodsName} → ${dest.name}`,
+        bearing:
+          hud.nearbyLocationId === dest.id
+            ? 'Deliver Here (E)'
+            : `${Math.abs(delta).toLocaleString()} m ${delta >= 0 ? 'CW (D →)' : '(← A) CCW'}`,
       };
     }
     return null;
@@ -142,12 +172,18 @@ export function GameHud({
             </div>
           </div>
 
-          {/* Top-Center: Location, Milepost, Wave Progress & Intermission Actions */}
+          {/* Top-Center: Day, Location, Ring Milepost, Wave Progress & Intermission Actions */}
           <div className="pointer-events-auto flex flex-col items-center gap-2">
             {hud.wavePhase === 'COOLDOWN' ? (
               <div className="flex flex-wrap items-center justify-center gap-2.5 rounded-md border border-[#E89020]/35 bg-[#181615]/92 px-4 py-2.5 text-sm backdrop-blur-sm">
                 <span className="font-display text-lg font-bold tracking-wide text-[#6BE694]">
                   Intermission
+                </span>
+                <span aria-hidden="true" className="text-[#6E675E]">
+                  ·
+                </span>
+                <span className="font-mono text-xs font-semibold text-[#82ECE4] tabular-nums">
+                  Day {hud.day}
                 </span>
                 <span aria-hidden="true" className="text-[#6E675E]">
                   ·
@@ -159,7 +195,7 @@ export function GameHud({
                   ·
                 </span>
                 <span className="font-mono text-xs text-[#BFB6A8] tabular-nums">
-                  {hud.trainPositionMeters} m
+                  {hud.trainPositionMeters.toLocaleString()} m
                 </span>
                 <span aria-hidden="true" className="text-[#6E675E]">
                   ·
@@ -178,7 +214,7 @@ export function GameHud({
                   </button>
                 ) : (
                   <span className="text-xs text-[#BFB6A8]">
-                    Drive to a station or warehouse
+                    Drive around the ring to a town or outpost
                   </span>
                 )}
                 <button
@@ -191,6 +227,12 @@ export function GameHud({
               </div>
             ) : (
               <div className="flex items-center gap-3 rounded-md border border-[#F2EDE4]/10 bg-[#181615]/85 px-5 py-2.5 text-sm backdrop-blur-sm">
+                <span className="font-mono text-xs font-semibold text-[#82ECE4] tabular-nums">
+                  Day {hud.day}
+                </span>
+                <span aria-hidden="true" className="text-[#6E675E]">
+                  ·
+                </span>
                 <span className="font-display text-lg font-bold tracking-wide text-[#F2EDE4]">
                   {hud.regionLabel}
                 </span>
@@ -198,7 +240,7 @@ export function GameHud({
                   ·
                 </span>
                 <span className="font-mono text-xs text-[#BFB6A8] tabular-nums">
-                  {hud.trainPositionMeters} m
+                  {hud.trainPositionMeters.toLocaleString()} m
                 </span>
                 <span aria-hidden="true" className="text-[#6E675E]">
                   ·
@@ -222,19 +264,35 @@ export function GameHud({
             )}
 
             {compassInfo && (
-              <div className="flex items-center gap-2 rounded bg-[#181615]/80 px-3.5 py-1 text-xs text-[#D6CEC2] backdrop-blur-sm">
-                <CompassIcon className="h-3.5 w-3.5 text-[#E89020]" />
+              <div className="flex flex-wrap items-center justify-center gap-2 rounded bg-[#181615]/82 px-3.5 py-1 text-xs text-[#D6CEC2] backdrop-blur-sm">
+                {compassInfo.kind === 'cargo' ? (
+                  <TruckIcon className="h-3.5 w-3.5 text-[#6BE694]" />
+                ) : (
+                  <CompassIcon className="h-3.5 w-3.5 text-[#E89020]" />
+                )}
                 <span className="text-[#AFA598]">{compassInfo.label}</span>
                 <span aria-hidden="true" className="text-[#6E675E]">
                   ·
                 </span>
-                <span className="font-medium text-[#F2EDE4]">{compassInfo.target}</span>
+                <span className="font-medium text-[#F2EDE4]">
+                  {compassInfo.target}
+                </span>
                 <span aria-hidden="true" className="text-[#6E675E]">
                   ·
                 </span>
                 <span className="font-mono font-semibold text-[#F5BE49] tabular-nums">
                   {compassInfo.bearing}
                 </span>
+                {compassInfo.kind !== 'cargo' && hud.activeCargo.length > 0 && (
+                  <>
+                    <span aria-hidden="true" className="text-[#6E675E]">
+                      ·
+                    </span>
+                    <span className="font-mono text-[#6BE694]">
+                      {hud.activeCargo.length} Cargo Aboard
+                    </span>
+                  </>
+                )}
               </div>
             )}
 
@@ -274,8 +332,8 @@ export function GameHud({
               }`}
               title={
                 hud.crew.survivorAboard
-                  ? 'Open Wasteland Railway Map (M)'
-                  : 'Drive to Ashford Signal Box (320 m) and rescue the Survivor during intermission to unlock Map'
+                  ? 'Open Circular Iron Ring Map (M)'
+                  : 'Drive Clockwise to Ashford Signal Box (360 m) and rescue Eli during intermission to unlock Ring Map'
               }
             >
               {hud.crew.survivorAboard ? (

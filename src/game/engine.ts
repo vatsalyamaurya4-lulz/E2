@@ -1,19 +1,25 @@
 import { soundEngine } from './audio';
 import {
+  calculateCargoPayout,
+  DAY_DURATION_SECONDS,
   getMaxHullHp,
   getWaveZombieCount,
   getWeaponStats,
+  HOPETOWN_DEFENSE_COSTS,
   isWarehouseStocked,
   LOCATION_ORDER,
   LOCATIONS,
+  LOOP_CIRCUMFERENCE_METERS,
+  MAX_ACTIVE_CARGO,
   PIXELS_PER_METER,
+  signedRingDeltaPx,
   STATION_INTERACT_RADIUS,
-  TRACK_MAX_X,
-  TRACK_MIN_X,
+  TRADING_TOWN_IDS,
   TRAIN_UPGRADES,
   WAVE_COOLDOWN_SECONDS,
   WEAPON_ORDER,
   WEAPONS,
+  wrapMeters,
 } from './catalog';
 import {
   type RenderCoin,
@@ -27,6 +33,7 @@ import {
   renderGameScene,
 } from './renderer';
 import type {
+  CargoContract,
   CrewState,
   GameState,
   HudSnapshot,
@@ -82,8 +89,12 @@ export class IronLineEngine {
   private coins = 0;
   private score = 0;
   private kills = 0;
-  private maxDistanceX = 0;
+  private totalDistancePx = 0;
   private highScore = 0;
+
+  private day = 1;
+  private dayElapsed = 0;
+  private medicHealTimer = 0;
 
   private wave = 1;
   private wavePhase: WavePhase = 'COMBAT';
@@ -93,21 +104,43 @@ export class IronLineEngine {
   private waveCooldownTimer = 0;
   private spawnTimer = 1.6;
   private bossSpawnedForWave = 0;
-  private nextObstacleX = 520;
-  private nextCrateX = 360;
+  private nextObstacleX = 760;
+  private nextCrateX = 480;
 
   private crew: CrewState = {
     survivorAboard: false,
     pillagerAboard: false,
+    ordnanceAboard: false,
+    medicAboard: false,
   };
   private warehouses!: Record<LocationId, WarehouseStatus>;
   private discoveredLocations: LocationId[] = [];
   private waypointLocationId: LocationId | null = null;
   private mechanicTuneUsedWave = 0;
+  private ordnanceResupplyUsedWave = 0;
+  private medicPatchUsedDay = 0;
+  private hopeTownLastClaimedDay = 0;
+  private hopeTownDefenseLevel = 0;
+  private activeCargo: CargoContract[] = [];
+  private townContracts: Partial<Record<LocationId, CargoContract[]>> = {};
+  private nextContractSeq = 1;
+  private deliveriesCompleted = 0;
+
   private lastRaidSummary: {
     locationName: string;
     coins: number;
     ammoRefilled: boolean;
+  } | null = null;
+  private lastDeliverySummary: {
+    goodsName: string;
+    destinationName: string;
+    coins: number;
+  } | null = null;
+  private lastHopeTownSummary: {
+    kind: 'coins' | 'goods';
+    coins: number;
+    goodsName?: string;
+    destinationName?: string;
   } | null = null;
 
   private activeWeapon: WeaponId = 'pistol';
@@ -214,7 +247,11 @@ export class IronLineEngine {
     this.coins = 0;
     this.score = 0;
     this.kills = 0;
-    this.maxDistanceX = 0;
+    this.totalDistancePx = 0;
+
+    this.day = 1;
+    this.dayElapsed = 0;
+    this.medicHealTimer = 0;
 
     this.wave = 1;
     this.wavePhase = 'COMBAT';
@@ -224,12 +261,14 @@ export class IronLineEngine {
     this.waveCooldownTimer = 0;
     this.spawnTimer = 1.6;
     this.bossSpawnedForWave = 0;
-    this.nextObstacleX = 760;
-    this.nextCrateX = 480;
+    this.nextObstacleX = 820;
+    this.nextCrateX = 500;
 
     this.crew = {
       survivorAboard: false,
       pillagerAboard: false,
+      ordnanceAboard: false,
+      medicAboard: false,
     };
     this.warehouses = {} as Record<LocationId, WarehouseStatus>;
     for (const id of LOCATION_ORDER) {
@@ -238,7 +277,19 @@ export class IronLineEngine {
     this.discoveredLocations = [];
     this.waypointLocationId = null;
     this.mechanicTuneUsedWave = 0;
+    this.ordnanceResupplyUsedWave = 0;
+    this.medicPatchUsedDay = 0;
+    this.hopeTownLastClaimedDay = 0;
+    this.hopeTownDefenseLevel = 0;
+    this.activeCargo = [];
+    this.townContracts = {};
+    this.nextContractSeq = 1;
+    this.deliveriesCompleted = 0;
+    this.refreshAllTownContracts();
+
     this.lastRaidSummary = null;
+    this.lastDeliverySummary = null;
+    this.lastHopeTownSummary = null;
 
     this.activeWeapon = 'pistol';
     this.weapons = {
@@ -282,16 +333,54 @@ export class IronLineEngine {
     this.mouseDown = false;
 
     this.showBanner(
-      `Ashlands Railhead · Wave 1 — ${this.waveTotalZombies} Zombies · Drive East to find survivors`,
-      3.8
+      `Day 1 · North Ring Railhead · Wave 1 (${this.waveTotalZombies} Zombies) · Drive Clockwise (D) to explore`,
+      4.0
     );
     this.emitHud();
+  }
+
+  private refreshTownContracts(townId: LocationId) {
+    const origin = LOCATIONS[townId];
+    if (!origin || origin.kind !== 'town') return;
+    const goods = origin.townSpecialtyGoods ?? ['Freight Crates', 'Trade Goods'];
+    const others = TRADING_TOWN_IDS.filter((id) => id !== townId);
+    // Pick 3 varied destinations around the circular ring (near, mid, far)
+    const shuffled = [...others].sort(() => Math.random() - 0.5);
+    const chosen = shuffled.slice(0, 3);
+    this.townContracts[townId] = chosen.map((destId, idx) => ({
+      id: `ct_${this.nextContractSeq++}`,
+      goodsName: goods[idx % goods.length],
+      originId: townId,
+      destinationId: destId,
+      payout: calculateCargoPayout(townId, destId),
+    }));
+  }
+
+  private refreshAllTownContracts() {
+    for (const townId of TRADING_TOWN_IDS) {
+      this.refreshTownContracts(townId);
+    }
+  }
+
+  private advanceDay(silent = false) {
+    this.day += 1;
+    this.dayElapsed = 0;
+    this.refreshAllTownContracts();
+    if (!silent) {
+      this.showBanner(
+        `Dawn of Day ${this.day} · HopeTown daily supplies & fresh town contracts ready`,
+        3.6
+      );
+    }
   }
 
   private getNearbyLocation(): MapLocationDefinition | null {
     for (const id of LOCATION_ORDER) {
       const loc = LOCATIONS[id];
-      if (Math.abs(this.trainX - loc.worldX) <= STATION_INTERACT_RADIUS) {
+      if (
+        Math.abs(signedRingDeltaPx(this.trainX, loc.worldX)) <=
+        STATION_INTERACT_RADIUS
+      ) {
         return loc;
       }
     }
@@ -303,7 +392,7 @@ export class IronLineEngine {
     let bestDist = Infinity;
     for (const id of LOCATION_ORDER) {
       const loc = LOCATIONS[id];
-      const d = Math.abs(this.trainX - loc.worldX);
+      const d = Math.abs(signedRingDeltaPx(this.trainX, loc.worldX));
       if (d < bestDist) {
         bestDist = d;
         best = loc;
@@ -315,15 +404,16 @@ export class IronLineEngine {
   private getRegionLabel(): string {
     const nearby = this.getNearbyLocation();
     if (nearby) return nearby.name;
-    const m = Math.max(0, Math.round(this.trainX / PIXELS_PER_METER));
-    if (m < 170) return 'Ashlands Railhead';
-    if (m < 500) return 'Ashford Flats';
-    if (m < 830) return 'Ironworks Corridor';
-    if (m < 1150) return 'Rustbelt Line';
-    if (m < 1480) return 'Signalman Ridge';
-    if (m < 1810) return 'Old Foundry Belt';
-    if (m < 2160) return 'Cinder Pass';
-    return 'Blackwater Terminus';
+    const m = wrapMeters(this.trainX / PIXELS_PER_METER);
+    if (m < 220 || m >= 7000) return 'North Ring Railhead';
+    if (m < 1000) return 'Northern Mill Arc';
+    if (m < 1800) return 'East Rustbelt Curve';
+    if (m < 2700) return 'Redwater Valley';
+    if (m < 3550) return 'Coalridge Descent';
+    if (m < 4050) return 'HopeTown Approaches';
+    if (m < 4900) return 'Southern Bramble Arc';
+    if (m < 5750) return 'Western Saltflats';
+    return 'Northwest Ridge Line';
   }
 
   private startWave(nextWave: number) {
@@ -335,6 +425,8 @@ export class IronLineEngine {
     this.waveCooldownTimer = 0;
     this.spawnTimer = 1.6;
     this.lastRaidSummary = null;
+    this.lastDeliverySummary = null;
+    this.lastHopeTownSummary = null;
     this.showBanner(
       `${this.getRegionLabel()} · Wave ${this.wave} — ${this.waveTotalZombies} Zombies Incoming`,
       2.8
@@ -363,7 +455,7 @@ export class IronLineEngine {
     }
     if (!this.crew.survivorAboard) {
       this.showBanner(
-        'Map Locked — Drive East to Ashford Signal Box (320m) & rescue the Survivor during intermission',
+        'Map Locked — Drive Clockwise to Ashford Signal Box (360m) & rescue Eli during intermission',
         3.6
       );
       soundEngine.playReload();
@@ -395,7 +487,7 @@ export class IronLineEngine {
     const nearby = this.getNearbyLocation();
     if (!nearby) {
       this.showBanner(
-        'Drive your E2 alongside a station or warehouse platform to interact',
+        'Drive your E2 alongside a town, HopeTown, outpost, or warehouse platform to interact',
         2.8
       );
       this.emitHud();
@@ -407,6 +499,8 @@ export class IronLineEngine {
       this.gameState === 'MAP'
     ) {
       this.lastRaidSummary = null;
+      this.lastDeliverySummary = null;
+      this.lastHopeTownSummary = null;
       this.setGameState('INTERACT');
     }
   }
@@ -422,11 +516,11 @@ export class IronLineEngine {
       return false;
     }
     this.crew.survivorAboard = true;
-    this.waypointLocationId = 'rustbelt_switchyard';
+    this.waypointLocationId = 'millbrook_town';
     soundEngine.playUpgrade();
-    this.spawnFloatingText(this.trainX, -48, 'RAIL MAP UNLOCKED!', '#6BE694', 1.2);
+    this.spawnFloatingText(this.trainX, -48, 'RING MAP UNLOCKED!', '#6BE694', 1.2);
     this.showBanner(
-      'Eli Vance boarded the E2! Press M for the Live Rail Map · Waypoint set to Rustbelt Switchyard (980m)',
+      'Eli Vance boarded the E2! Press M for the Circular Ring Map · Waypoint set to Millbrook Crossing (780m)',
       4.4
     );
     this.emitHud();
@@ -456,9 +550,340 @@ export class IronLineEngine {
       1.2
     );
     this.showBanner(
-      'Krag Rusk joined your crew! Drive to any Warehouse along the line to raid for big coins',
+      'Krag Rusk joined your crew! Drive to any Warehouse around the ring to raid for coins',
       4.2
     );
+    this.emitHud();
+    return true;
+  }
+
+  public recruitOrdnance(): boolean {
+    const nearby = this.getNearbyLocation();
+    if (
+      this.crew.ordnanceAboard ||
+      this.wavePhase !== 'COOLDOWN' ||
+      !nearby ||
+      nearby.npcId !== 'ordnance'
+    ) {
+      return false;
+    }
+    this.crew.ordnanceAboard = true;
+    soundEngine.playUpgrade();
+    this.spawnFloatingText(
+      this.trainX,
+      -48,
+      '+15% DMG · +25% RELOAD!',
+      '#FF9E40',
+      1.2
+    );
+    this.showBanner(
+      'Sgt. Victor Korr boarded the cab! Permanent +15% weapon damage & 25% faster reloads',
+      4.2
+    );
+    this.emitHud();
+    return true;
+  }
+
+  public useOrdnanceResupply(): boolean {
+    const nearby = this.getNearbyLocation();
+    if (
+      this.wavePhase !== 'COOLDOWN' ||
+      !nearby ||
+      nearby.npcId !== 'ordnance' ||
+      this.ordnanceResupplyUsedWave === this.wave
+    ) {
+      return false;
+    }
+    this.ordnanceResupplyUsedWave = this.wave;
+    for (const id of WEAPON_ORDER) {
+      if (this.weapons[id].unlocked) {
+        this.weapons[id].ammo = getWeaponStats(
+          id,
+          this.weapons[id].level,
+          this.crew.ordnanceAboard
+        ).magSize;
+      }
+    }
+    this.reloading = false;
+    this.steamCharge = Math.min(100, this.steamCharge + 35);
+    soundEngine.playReload();
+    this.spawnFloatingText(this.trainX, -44, 'ALL AMMO REFILLED', '#FF9E40', 1.15);
+    this.showBanner('Sgt. Korr topped off every unlocked magazine (+35% Steam)', 2.8);
+    this.emitHud();
+    return true;
+  }
+
+  public recruitMedic(): boolean {
+    const nearby = this.getNearbyLocation();
+    if (
+      this.crew.medicAboard ||
+      this.wavePhase !== 'COOLDOWN' ||
+      !nearby ||
+      nearby.npcId !== 'medic'
+    ) {
+      return false;
+    }
+    this.crew.medicAboard = true;
+    soundEngine.playUpgrade();
+    this.spawnFloatingText(
+      this.trainX,
+      -48,
+      'AUTO HULL REPAIR ACTIVE!',
+      '#6BE694',
+      1.2
+    );
+    this.showBanner(
+      'Dr. Mara Lind joined your cab! E2 hull now slowly repairs itself (+4 HP every 4s)',
+      4.2
+    );
+    this.emitHud();
+    return true;
+  }
+
+  public useMedicEmergencyPatch(): boolean {
+    const nearby = this.getNearbyLocation();
+    if (
+      this.wavePhase !== 'COOLDOWN' ||
+      !nearby ||
+      nearby.npcId !== 'medic' ||
+      this.medicPatchUsedDay === this.day
+    ) {
+      return false;
+    }
+    this.medicPatchUsedDay = this.day;
+    this.hp = Math.min(this.maxHp, this.hp + 60);
+    soundEngine.playUpgrade();
+    this.spawnFloatingText(this.trainX, -44, '+60 HULL PATCHED', '#6BE694', 1.15);
+    this.showBanner('Dr. Lind patched the locomotive (+60 Hull HP)', 2.8);
+    this.emitHud();
+    return true;
+  }
+
+  public claimHopeTownDaily(choice: 'coins' | 'goods'): boolean {
+    const nearby = this.getNearbyLocation();
+    if (
+      this.wavePhase !== 'COOLDOWN' ||
+      !nearby ||
+      nearby.id !== 'hopetown' ||
+      this.day <= this.hopeTownLastClaimedDay
+    ) {
+      return false;
+    }
+
+    if (choice === 'goods') {
+      if (this.activeCargo.length >= MAX_ACTIVE_CARGO) {
+        this.showBanner(
+          'Cargo manifest full (2/2) — Deliver a shipment first or claim Daily Coins',
+          3.0
+        );
+        this.emitHud();
+        return false;
+      }
+      const destId =
+        TRADING_TOWN_IDS[Math.floor(Math.random() * TRADING_TOWN_IDS.length)];
+      const dest = LOCATIONS[destId];
+      const payout = 880 + Math.floor(Math.random() * 13) * 10; // 880..1000 Coins
+      const goodsPool = [
+        'HopeTown Relief Crates',
+        'Sanctuary Medical Supplies',
+        'Sheltered Artisan Goods',
+      ];
+      const goodsName = goodsPool[this.day % goodsPool.length];
+      this.activeCargo.push({
+        id: `ht_${this.nextContractSeq++}`,
+        goodsName,
+        originId: 'hopetown',
+        destinationId: destId,
+        payout,
+        fromHopeTown: true,
+      });
+      if (!this.waypointLocationId) {
+        this.waypointLocationId = destId;
+      }
+      const stipend = 140 + this.hopeTownDefenseLevel * 40;
+      this.coins += stipend;
+      const activeW = this.weapons[this.activeWeapon];
+      activeW.ammo = getWeaponStats(
+        this.activeWeapon,
+        activeW.level,
+        this.crew.ordnanceAboard
+      ).magSize;
+      this.reloading = false;
+      this.hopeTownLastClaimedDay = this.day;
+      this.lastHopeTownSummary = {
+        kind: 'goods',
+        coins: stipend,
+        goodsName,
+        destinationName: dest.name,
+      };
+      soundEngine.playUpgrade();
+      this.spawnFloatingText(
+        this.trainX,
+        -52,
+        `RELIEF CARGO -> ${dest.name.toUpperCase()}`,
+        '#6BE694',
+        1.15
+      );
+      this.showBanner(
+        `HopeTown Day ${this.day} Relief Loaded (+${stipend} Coins) · Deliver to ${dest.name} for +${payout} Coins!`,
+        4.2
+      );
+      this.emitHud();
+      return true;
+    }
+
+    // Choice === 'coins'
+    const coinDrop =
+      300 +
+      this.hopeTownDefenseLevel * 90 +
+      Math.floor(Math.random() * 9) * 10;
+    this.coins += coinDrop;
+    this.hp = Math.min(this.maxHp, this.hp + 30);
+    this.score += coinDrop * 3;
+    this.saveHighScore();
+    this.hopeTownLastClaimedDay = this.day;
+    this.lastHopeTownSummary = {
+      kind: 'coins',
+      coins: coinDrop,
+    };
+    soundEngine.playCoinPickup();
+    this.spawnFloatingText(
+      this.trainX,
+      -52,
+      `+${coinDrop} DAILY COINS · +30 HP`,
+      '#F5BE49',
+      1.2
+    );
+    this.showBanner(
+      `HopeTown citizens shared +${coinDrop} Coins & patched +30 Hull HP (Day ${this.day})`,
+      3.8
+    );
+    this.emitHud();
+    return true;
+  }
+
+  public fortifyHopeTown(): boolean {
+    const nearby = this.getNearbyLocation();
+    if (
+      this.wavePhase !== 'COOLDOWN' ||
+      !nearby ||
+      nearby.id !== 'hopetown' ||
+      this.hopeTownDefenseLevel >= HOPETOWN_DEFENSE_COSTS.length
+    ) {
+      return false;
+    }
+    const cost = HOPETOWN_DEFENSE_COSTS[this.hopeTownDefenseLevel];
+    if (this.coins < cost) return false;
+    this.coins -= cost;
+    this.hopeTownDefenseLevel += 1;
+    this.score += 500;
+    this.saveHighScore();
+    soundEngine.playUpgrade();
+    this.spawnFloatingText(
+      this.trainX,
+      -54,
+      `HOPETOWN WALLS LV ${this.hopeTownDefenseLevel}!`,
+      '#6BE694',
+      1.2
+    );
+    this.showBanner(
+      `Rebuilt HopeTown Outer Defenses (Tier ${this.hopeTownDefenseLevel}/3) — Daily stipends increased!`,
+      3.6
+    );
+    this.emitHud();
+    return true;
+  }
+
+  public acceptCargoContract(contractId: string): boolean {
+    const nearby = this.getNearbyLocation();
+    if (
+      this.wavePhase !== 'COOLDOWN' ||
+      !nearby ||
+      nearby.kind !== 'town' ||
+      this.activeCargo.length >= MAX_ACTIVE_CARGO
+    ) {
+      return false;
+    }
+    const board = this.townContracts[nearby.id] ?? [];
+    const idx = board.findIndex((c) => c.id === contractId);
+    if (idx === -1) return false;
+    const [contract] = board.splice(idx, 1);
+    this.activeCargo.push(contract);
+    if (!this.waypointLocationId) {
+      this.waypointLocationId = contract.destinationId;
+    }
+    soundEngine.playReload();
+    const dest = LOCATIONS[contract.destinationId];
+    this.spawnFloatingText(
+      this.trainX,
+      -46,
+      `LOADED: ${contract.goodsName.toUpperCase()}`,
+      '#F5BE49',
+      1.05
+    );
+    this.showBanner(
+      `Loaded ${contract.goodsName} — Deliver to ${dest.name} (${dest.distanceMeters}m) for +${contract.payout} Coins`,
+      3.8
+    );
+    this.emitHud();
+    return true;
+  }
+
+  public deliverCargoAtNearbyTown(): boolean {
+    const nearby = this.getNearbyLocation();
+    if (this.wavePhase !== 'COOLDOWN' || !nearby || nearby.kind !== 'town') {
+      return false;
+    }
+    const matching = this.activeCargo.filter((c) => c.destinationId === nearby.id);
+    if (matching.length === 0) return false;
+
+    this.activeCargo = this.activeCargo.filter(
+      (c) => c.destinationId !== nearby.id
+    );
+    let totalCoins = 0;
+    for (const c of matching) {
+      totalCoins += c.payout;
+      this.deliveriesCompleted += 1;
+    }
+    this.coins += totalCoins;
+    this.score += totalCoins * 4;
+    this.saveHighScore();
+
+    this.lastDeliverySummary = {
+      goodsName: matching.map((c) => c.goodsName).join(' + '),
+      destinationName: nearby.name,
+      coins: totalCoins,
+    };
+
+    // Refresh town contract board so player can immediately pick up an onward haul
+    this.refreshTownContracts(nearby.id);
+
+    if (this.waypointLocationId === nearby.id) {
+      this.waypointLocationId = this.activeCargo[0]?.destinationId ?? null;
+    }
+
+    soundEngine.playUpgrade();
+    soundEngine.playCoinPickup();
+    this.spawnFloatingText(
+      this.trainX,
+      -58,
+      `+${totalCoins} COINS DELIVERED!`,
+      '#6BE694',
+      1.35
+    );
+    this.showBanner(
+      `Freight Delivered at ${nearby.name} — Earned +${totalCoins.toLocaleString()} Coins!`,
+      4.0
+    );
+    this.emitHud();
+    return true;
+  }
+
+  public abandonCargo(contractId: string): boolean {
+    const idx = this.activeCargo.findIndex((c) => c.id === contractId);
+    if (idx === -1) return false;
+    this.activeCargo.splice(idx, 1);
+    soundEngine.playReload();
     this.emitHud();
     return true;
   }
@@ -475,9 +900,9 @@ export class IronLineEngine {
     }
     if (!isWarehouseStocked(loc.id, this.warehouses, this.wave)) return false;
 
-    const minLoot = loc.warehouseLootMin ?? 155;
-    const maxLoot = loc.warehouseLootMax ?? 210;
-    const waveScaleBonus = Math.max(0, this.wave - 1) * 18;
+    const minLoot = loc.warehouseLootMin ?? 170;
+    const maxLoot = loc.warehouseLootMax ?? 230;
+    const waveScaleBonus = Math.max(0, this.wave - 1) * 20;
     const haul =
       Math.round(minLoot + Math.random() * (maxLoot - minLoot)) + waveScaleBonus;
 
@@ -493,12 +918,20 @@ export class IronLineEngine {
     if (loc.warehouseTier === 3) {
       for (const id of WEAPON_ORDER) {
         if (this.weapons[id].unlocked) {
-          this.weapons[id].ammo = getWeaponStats(id, this.weapons[id].level).magSize;
+          this.weapons[id].ammo = getWeaponStats(
+            id,
+            this.weapons[id].level,
+            this.crew.ordnanceAboard
+          ).magSize;
         }
       }
     } else {
       const active = this.weapons[this.activeWeapon];
-      active.ammo = getWeaponStats(this.activeWeapon, active.level).magSize;
+      active.ammo = getWeaponStats(
+        this.activeWeapon,
+        active.level,
+        this.crew.ordnanceAboard
+      ).magSize;
     }
     this.reloading = false;
 
@@ -512,7 +945,7 @@ export class IronLineEngine {
     soundEngine.playCoinPickup();
     this.shakeMag = Math.max(this.shakeMag, 6);
     this.spawnFloatingText(
-      loc.worldX,
+      this.trainX,
       -96,
       `+${haul} COINS RAIDED!`,
       '#F5BE49',
@@ -862,20 +1295,28 @@ export class IronLineEngine {
         ? []
         : LOCATION_ORDER.map((id) => {
             const loc = LOCATIONS[id];
-            const inRange =
-              Math.abs(this.trainX - loc.worldX) <= STATION_INTERACT_RADIUS;
+            const deltaPx = signedRingDeltaPx(this.trainX, loc.worldX);
+            const renderX = this.trainX + deltaPx;
+            const inRange = Math.abs(deltaPx) <= STATION_INTERACT_RADIUS;
             const npcPresent =
               this.wavePhase === 'COOLDOWN' &&
               ((loc.npcId === 'survivor' && !this.crew.survivorAboard) ||
                 (loc.npcId === 'pillager' && !this.crew.pillagerAboard) ||
-                loc.npcId === 'mechanic');
+                loc.npcId === 'mechanic' ||
+                loc.npcId === 'ordnance' ||
+                loc.npcId === 'medic' ||
+                loc.npcId === 'warden' ||
+                loc.npcId === 'merchant');
             const warehouseStocked = isWarehouseStocked(
               id,
               this.warehouses,
               this.wave
             );
+            const hasDeliverableCargo = this.activeCargo.some(
+              (c) => c.destinationId === id
+            );
             return {
-              x: loc.worldX,
+              x: renderX,
               locationId: id,
               locationName: loc.name,
               distanceMeters: loc.distanceMeters,
@@ -890,6 +1331,13 @@ export class IronLineEngine {
                 this.wavePhase === 'COOLDOWN' && inRange
                   ? this.getInteractPromptFor(loc)
                   : null,
+              hopeTownDefenseLevel:
+                id === 'hopetown' ? this.hopeTownDefenseLevel : undefined,
+              hopeTownDailyReady:
+                id === 'hopetown'
+                  ? this.day > this.hopeTownLastClaimedDay
+                  : undefined,
+              hasDeliverableCargo,
             };
           });
 
@@ -902,8 +1350,7 @@ export class IronLineEngine {
       shakeY,
       groundTint: closestLoc.groundTint,
       dustTint: closestLoc.dustTint,
-      trackMinX: TRACK_MIN_X,
-      trackMaxX: TRACK_MAX_X,
+      loopCircumferenceMeters: LOOP_CIRCUMFERENCE_METERS,
       landmarks,
       time: this.time,
       train: {
@@ -947,11 +1394,11 @@ export class IronLineEngine {
   }
 
   private getMaxForwardSpeed(): number {
-    return 240 + this.upgrades.steamBoiler * 52;
+    return 320 + this.upgrades.steamBoiler * 65;
   }
 
   private getMaxReverseSpeed(): number {
-    return 145 + this.upgrades.steamBoiler * 24;
+    return 200 + this.upgrades.steamBoiler * 35;
   }
 
   private getAimAngle(): number {
@@ -976,6 +1423,21 @@ export class IronLineEngine {
     // Recharge pressurized steam blast
     const steamRate = 9.5 + this.upgrades.steamBoiler * 2.8;
     this.steamCharge = Math.min(100, this.steamCharge + steamRate * dt);
+
+    // Advance wasteland Day clock so HopeTown provides supplies everyday
+    this.dayElapsed += dt;
+    if (this.dayElapsed >= DAY_DURATION_SECONDS) {
+      this.advanceDay(false);
+    }
+
+    // Passive hull maintenance when Dr. Mara Lind (Medic) is riding aboard
+    if (this.crew.medicAboard && this.hp > 0 && this.hp < this.maxHp) {
+      this.medicHealTimer += dt;
+      if (this.medicHealTimer >= 4.0) {
+        this.medicHealTimer -= 4.0;
+        this.hp = Math.min(this.maxHp, this.hp + 4);
+      }
+    }
 
     if (this.bannerTimer > 0) {
       this.bannerTimer -= dt;
@@ -1018,8 +1480,8 @@ export class IronLineEngine {
 
     const maxFwd = this.getMaxForwardSpeed();
     const maxRev = this.getMaxReverseSpeed();
-    const accel = 260 + this.upgrades.steamBoiler * 58;
-    const brakeForce = 390 + this.upgrades.steamBoiler * 45;
+    const accel = 320 + this.upgrades.steamBoiler * 68;
+    const brakeForce = 460 + this.upgrades.steamBoiler * 55;
 
     if (forward && !reverse) {
       this.trainVx = Math.min(maxFwd, this.trainVx + accel * dt);
@@ -1032,7 +1494,7 @@ export class IronLineEngine {
       }
     } else {
       // Natural railway rolling coast friction
-      const drag = 72;
+      const drag = 78;
       if (Math.abs(this.trainVx) < drag * dt) {
         this.trainVx = 0;
       } else {
@@ -1043,27 +1505,16 @@ export class IronLineEngine {
     this.throttle =
       this.trainVx >= 0 ? this.trainVx / maxFwd : this.trainVx / maxRev;
 
-    this.trainX += this.trainVx * dt;
-    // Physical West and East rail buffer stops
-    if (this.trainX < TRACK_MIN_X) {
-      this.trainX = TRACK_MIN_X;
-      this.trainVx = Math.max(0, this.trainVx);
-    } else if (this.trainX > TRACK_MAX_X) {
-      this.trainX = TRACK_MAX_X;
-      this.trainVx = Math.min(0, this.trainVx);
-    }
+    // Seamless circular ring travel (no dead ends — wraps continuously around the 7,200m loop)
+    const stepX = this.trainVx * dt;
+    this.trainX += stepX;
+    this.totalDistancePx += Math.abs(stepX);
 
-    // Track furthest distance covered & discover stations/warehouses as you drive past them
-    if (this.trainX > this.maxDistanceX) {
-      this.maxDistanceX = this.trainX;
-    }
-
+    // Discover towns, outposts, HopeTown, and warehouses as you steam past them
     for (const id of LOCATION_ORDER) {
       const loc = LOCATIONS[id];
-      if (
-        !this.discoveredLocations.includes(id) &&
-        Math.abs(this.trainX - loc.worldX) <= 540
-      ) {
+      const ringDist = Math.abs(signedRingDeltaPx(this.trainX, loc.worldX));
+      if (!this.discoveredLocations.includes(id) && ringDist <= 560) {
         this.discoveredLocations.push(id);
         this.showBanner(
           `Discovered ${loc.name} (${loc.distanceMeters} m)`,
@@ -1072,15 +1523,15 @@ export class IronLineEngine {
       }
       if (
         this.waypointLocationId === id &&
-        Math.abs(this.trainX - loc.worldX) <= STATION_INTERACT_RADIUS
+        ringDist <= STATION_INTERACT_RADIUS
       ) {
         this.waypointLocationId = null;
       }
     }
 
     // Wheel coupling rod animation & rhythmic steam chug sound
-    const deltaDist = Math.abs(this.trainVx * dt);
-    this.wheelPhase += this.trainVx * dt * 0.055;
+    const deltaDist = Math.abs(stepX);
+    this.wheelPhase += stepX * 0.055;
     if (Math.abs(this.trainVx) > 22) {
       this.chugAccum += deltaDist;
       if (this.chugAccum >= 68) {
@@ -1144,7 +1595,11 @@ export class IronLineEngine {
 
   private startReload() {
     const wState = this.weapons[this.activeWeapon];
-    const stats = getWeaponStats(this.activeWeapon, wState.level);
+    const stats = getWeaponStats(
+      this.activeWeapon,
+      wState.level,
+      this.crew.ordnanceAboard
+    );
     if (this.reloading || wState.ammo >= stats.magSize) return;
     this.reloading = true;
     this.reloadElapsed = 0;
@@ -1159,7 +1614,11 @@ export class IronLineEngine {
       this.reloadElapsed += dt;
       if (this.reloadElapsed >= this.reloadTotal) {
         const wState = this.weapons[this.activeWeapon];
-        wState.ammo = getWeaponStats(this.activeWeapon, wState.level).magSize;
+        wState.ammo = getWeaponStats(
+          this.activeWeapon,
+          wState.level,
+          this.crew.ordnanceAboard
+        ).magSize;
         this.reloading = false;
         this.reloadElapsed = 0;
         soundEngine.playReload();
@@ -1176,7 +1635,7 @@ export class IronLineEngine {
   private fireActiveWeapon() {
     const id = this.activeWeapon;
     const wState = this.weapons[id];
-    const stats = getWeaponStats(id, wState.level);
+    const stats = getWeaponStats(id, wState.level, this.crew.ordnanceAboard);
 
     if (wState.ammo <= 0) {
       this.startReload();
@@ -1405,16 +1864,13 @@ export class IronLineEngine {
   }
 
   private updateSpawning(dt: number) {
-    // Track obstacles (Barricades & Supply Crates) ahead of locomotive, avoiding station platforms
-    if (
-      this.nextObstacleX < TRACK_MAX_X - 300 &&
-      this.trainX + this.viewportW * 0.85 > this.nextObstacleX
-    ) {
-      let spawnX = this.nextObstacleX;
+    // Track obstacles & crates ahead of locomotive around the circular ring, avoiding every landmark apron
+    if (this.trainX + this.viewportW * 0.85 > this.nextObstacleX) {
+      let spawnX = Math.max(this.nextObstacleX, this.trainX + this.viewportW * 0.8);
       for (const id of LOCATION_ORDER) {
-        const locX = LOCATIONS[id].worldX;
-        if (Math.abs(spawnX - locX) < 280) {
-          spawnX = locX + 310;
+        const delta = signedRingDeltaPx(spawnX, LOCATIONS[id].worldX);
+        if (Math.abs(delta) < 320) {
+          spawnX += 350;
         }
       }
       const hp = 85 + this.wave * 26;
@@ -1430,18 +1886,15 @@ export class IronLineEngine {
         hitFlash: 0,
         coinBonus: 14 + this.wave * 3,
       });
-      this.nextObstacleX = spawnX + 860 + Math.random() * 500;
+      this.nextObstacleX = spawnX + 940 + Math.random() * 520;
     }
 
-    if (
-      this.nextCrateX < TRACK_MAX_X - 240 &&
-      this.trainX + this.viewportW * 0.85 > this.nextCrateX
-    ) {
-      let crateX = this.nextCrateX;
+    if (this.trainX + this.viewportW * 0.85 > this.nextCrateX) {
+      let crateX = Math.max(this.nextCrateX, this.trainX + this.viewportW * 0.8);
       for (const id of LOCATION_ORDER) {
-        const locX = LOCATIONS[id].worldX;
-        if (Math.abs(crateX - locX) < 260) {
-          crateX = locX + 290;
+        const delta = signedRingDeltaPx(crateX, LOCATIONS[id].worldX);
+        if (Math.abs(delta) < 300) {
+          crateX += 330;
         }
       }
       const side = Math.random() < 0.5 ? -1 : 1;
@@ -1458,7 +1911,7 @@ export class IronLineEngine {
         hitFlash: 0,
         coinBonus: 18 + this.wave * 4,
       });
-      this.nextCrateX = crateX + 580 + Math.random() * 360;
+      this.nextCrateX = crateX + 620 + Math.random() * 380;
     }
 
     // One-minute cooldown between waves once every zombie in the wave is dead
@@ -1477,20 +1930,23 @@ export class IronLineEngine {
     ) {
       this.wavePhase = 'COOLDOWN';
       this.waveCooldownTimer = WAVE_COOLDOWN_SECONDS;
-      const bonus = 15 + this.wave * 5;
+      const bonus = 20 + this.wave * 6;
       this.coins += bonus;
       this.score += bonus * 5;
       this.saveHighScore();
+
+      // Dawn of a new day on each cleared wave -> HopeTown daily supplies & fresh town contracts
+      this.advanceDay(true);
 
       soundEngine.playUpgrade();
       const nearby = this.getNearbyLocation();
       const hint = nearby
         ? `Press E at ${nearby.name}`
         : !this.crew.survivorAboard
-          ? 'Drive East toward Ashford Signal Box (320m) to find the Survivor'
-          : !this.crew.pillagerAboard
-            ? 'Drive East to Rustbelt Switchyard (980m) for the Pillager · Press M for Map'
-            : 'Drive to a stocked Warehouse or press M to check the Rail Map';
+          ? 'Drive Clockwise to Ashford Signal Box (360m) for Eli'
+          : 'Day ' +
+            this.day +
+            ' dawned · Trade between 6 towns (800–1,000 Coins) or visit HopeTown';
       this.showBanner(
         `Wave ${this.wave} Cleared! +${bonus} Coins · ${hint}`,
         4.8
@@ -2254,6 +2710,19 @@ export class IronLineEngine {
   }
 
   private getInteractPromptFor(loc: MapLocationDefinition): string {
+    if (loc.kind === 'hopetown') {
+      return this.day > this.hopeTownLastClaimedDay
+        ? 'HopeTown Daily Supply (E)'
+        : 'Visit HopeTown (E)';
+    }
+    if (loc.kind === 'town') {
+      const hasDropoff = this.activeCargo.some(
+        (c) => c.destinationId === loc.id
+      );
+      return hasDropoff
+        ? 'Deliver Freight (E)'
+        : 'Town Freight Exchange (E)';
+    }
     if (loc.kind === 'warehouse') {
       const stocked = isWarehouseStocked(loc.id, this.warehouses, this.wave);
       if (!stocked) return 'Warehouse Raided (E)';
@@ -2270,6 +2739,16 @@ export class IronLineEngine {
         ? 'Talk to Pillager (E)'
         : 'Meet Pillager (E)';
     }
+    if (loc.npcId === 'ordnance') {
+      return this.crew.ordnanceAboard
+        ? 'Ordnance Resupply (E)'
+        : 'Meet Armorer (E)';
+    }
+    if (loc.npcId === 'medic') {
+      return this.crew.medicAboard
+        ? 'Field Clinic Patch (E)'
+        : 'Meet Field Medic (E)';
+    }
     if (loc.npcId === 'mechanic') {
       return 'Talk to Mechanic (E)';
     }
@@ -2278,7 +2757,11 @@ export class IronLineEngine {
 
   public getHudSnapshot(): HudSnapshot {
     const activeWState = this.weapons[this.activeWeapon];
-    const stats = getWeaponStats(this.activeWeapon, activeWState.level);
+    const stats = getWeaponStats(
+      this.activeWeapon,
+      activeWState.level,
+      this.crew.ordnanceAboard
+    );
     const boss = this.zombies.find((z) => z.kind === 'boss');
     const nearby = this.getNearbyLocation();
     const waveZombiesRemaining =
@@ -2296,16 +2779,22 @@ export class IronLineEngine {
       clonedWarehouses[id] = { ...this.warehouses[id] };
     }
 
+    const availableContractsAtNearby =
+      nearby && nearby.kind === 'town'
+        ? (this.townContracts[nearby.id] ?? []).map((c) => ({ ...c }))
+        : [];
+
     return {
       hp: Math.ceil(this.hp),
       maxHp: this.maxHp,
       coins: this.coins,
       score: this.score,
       kills: this.kills,
-      distanceMeters: Math.floor(this.maxDistanceX / PIXELS_PER_METER),
-      trainPositionMeters: Math.max(
-        0,
-        Math.round(this.trainX / PIXELS_PER_METER)
+      day: this.day,
+      dayProgress: Math.min(1, this.dayElapsed / DAY_DURATION_SECONDS),
+      distanceMeters: Math.floor(this.totalDistancePx / PIXELS_PER_METER),
+      trainPositionMeters: Math.floor(
+        wrapMeters(this.trainX / PIXELS_PER_METER)
       ),
       wave: this.wave,
       wavePhase: this.wavePhase,
@@ -2322,8 +2811,21 @@ export class IronLineEngine {
       canInteractNow: this.wavePhase === 'COOLDOWN' && Boolean(nearby),
       interactPromptLabel: nearby ? this.getInteractPromptFor(nearby) : null,
       mechanicTuneUsedWave: this.mechanicTuneUsedWave,
+      ordnanceResupplyUsedWave: this.ordnanceResupplyUsedWave,
+      medicPatchUsedDay: this.medicPatchUsedDay,
+      hopeTownLastClaimedDay: this.hopeTownLastClaimedDay,
+      hopeTownDefenseLevel: this.hopeTownDefenseLevel,
+      activeCargo: this.activeCargo.map((c) => ({ ...c })),
+      availableContractsAtNearby,
+      deliveriesCompleted: this.deliveriesCompleted,
       lastRaidSummary: this.lastRaidSummary ? { ...this.lastRaidSummary } : null,
-      speedKmh: Math.round((this.trainVx / 240) * 64),
+      lastDeliverySummary: this.lastDeliverySummary
+        ? { ...this.lastDeliverySummary }
+        : null,
+      lastHopeTownSummary: this.lastHopeTownSummary
+        ? { ...this.lastHopeTownSummary }
+        : null,
+      speedKmh: Math.round((this.trainVx / 320) * 72),
       throttle: this.throttle,
       steamCharge: Math.floor(this.steamCharge),
       activeWeapon: this.activeWeapon,

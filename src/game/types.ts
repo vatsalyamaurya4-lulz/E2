@@ -20,32 +20,49 @@ export type ZombieKind = 'shambler' | 'runner' | 'spitter' | 'brute' | 'boss';
 
 export type LocationId =
   | 'ashford_siding'
+  | 'millbrook_town'
   | 'ironworks_warehouse'
   | 'rustbelt_switchyard'
+  | 'redwater_town'
   | 'signalman_outpost'
+  | 'coalridge_town'
   | 'foundry_warehouse'
+  | 'hopetown'
+  | 'bramblewood_town'
   | 'cinder_warehouse'
-  | 'blackwater_warehouse';
+  | 'ordnance_outpost'
+  | 'saltflats_town'
+  | 'blackwater_warehouse'
+  | 'pinecrest_town'
+  | 'clinic_outpost';
 
-export type LocationKind = 'outpost' | 'warehouse';
+export type LocationKind = 'outpost' | 'warehouse' | 'town' | 'hopetown';
 
-export type NpcId = 'survivor' | 'pillager' | 'mechanic';
+export type NpcId =
+  | 'survivor'
+  | 'pillager'
+  | 'mechanic'
+  | 'ordnance'
+  | 'medic'
+  | 'warden'
+  | 'merchant';
 
 export interface MapLocationDefinition {
   id: LocationId;
   name: string;
   subtitle: string;
   kind: LocationKind;
-  distanceMeters: number; // physical position along the 0..2400m railway
-  worldX: number; // physical canvas X coordinate (distanceMeters * 16)
-  mapX: number; // 0..100 SVG chart coordinate
-  mapY: number; // 0..100 SVG chart coordinate
+  distanceMeters: number; // position along 0..7200m circular ring (0m = 12 o'clock Spawn)
+  worldX: number; // distanceMeters * PIXELS_PER_METER
+  mapX: number; // 0..100 SVG chart coordinate on circular ring
+  mapY: number; // 0..100 SVG chart coordinate on circular ring
   groundTint: string;
   dustTint: string;
   description: string;
   npcId?: NpcId;
   npcName?: string;
   npcRole?: string;
+  townSpecialtyGoods?: [string, string];
   warehouseTier?: 1 | 2 | 3;
   warehouseLootMin?: number;
   warehouseLootMax?: number;
@@ -55,6 +72,17 @@ export interface MapLocationDefinition {
 export interface CrewState {
   survivorAboard: boolean;
   pillagerAboard: boolean;
+  ordnanceAboard: boolean;
+  medicAboard: boolean;
+}
+
+export interface CargoContract {
+  id: string;
+  goodsName: string;
+  originId: LocationId;
+  destinationId: LocationId;
+  payout: number; // 800..1000 coins
+  fromHopeTown?: boolean;
 }
 
 export interface WarehouseStatus {
@@ -104,7 +132,7 @@ export interface PlayerWeaponState {
 export interface TrainUpgradesState {
   ramPlow: number; // 0 to 4
   boilerArmor: number; // 0 to 4
-  tankTurrets: number; // 0 to 4 (Lv1 port, Lv2 port+starboard, Lv3 dual barrel, Lv4 heavy AP)
+  tankTurrets: number; // 0 to 4
   cabFlak: number; // 0 to 4
   steamBoiler: number; // 0 to 4
 }
@@ -117,8 +145,10 @@ export interface HudSnapshot {
   coins: number;
   score: number;
   kills: number;
-  distanceMeters: number; // furthest distance reached
-  trainPositionMeters: number; // live physical position along railway (0..2450m)
+  day: number;
+  dayProgress: number; // 0..1 progress to next dawn
+  distanceMeters: number; // total odometer distance driven
+  trainPositionMeters: number; // live circular ring position 0..7199m
   wave: number;
   wavePhase: WavePhase;
   waveTotalZombies: number;
@@ -134,7 +164,16 @@ export interface HudSnapshot {
   canInteractNow: boolean;
   interactPromptLabel: string | null;
   mechanicTuneUsedWave: number;
+  ordnanceResupplyUsedWave: number;
+  medicPatchUsedDay: number;
+  hopeTownLastClaimedDay: number;
+  hopeTownDefenseLevel: number; // 0..3 (starts shattered at 0)
+  activeCargo: CargoContract[];
+  availableContractsAtNearby: CargoContract[];
+  deliveriesCompleted: number;
   lastRaidSummary: { locationName: string; coins: number; ammoRefilled: boolean } | null;
+  lastDeliverySummary: { goodsName: string; destinationName: string; coins: number } | null;
+  lastHopeTownSummary: { kind: 'coins' | 'goods'; coins: number; goodsName?: string; destinationName?: string } | null;
   speedKmh: number;
   throttle: number; // -1 to 1
   steamCharge: number; // 0 to 100
