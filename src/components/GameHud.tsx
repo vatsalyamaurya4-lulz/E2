@@ -1,9 +1,14 @@
 import {
+  CheckIcon,
   CompassIcon,
+  FileTextIcon,
   FlameIcon,
+  HeartIcon,
   LockIcon,
   MapIcon,
   PauseIcon,
+  ShieldIcon,
+  TrainIcon,
   TruckIcon,
   UserIcon,
   VolumeOffIcon,
@@ -15,6 +20,7 @@ import {
   LOCATIONS,
   LOCOMOTIVES,
   signedRingDeltaMeters,
+  TRADING_TOWN_IDS,
   TRAIN_UPGRADE_ORDER,
   TRAIN_UPGRADES,
   WEAPON_ORDER,
@@ -28,11 +34,15 @@ interface GameHudProps {
   onToggleMute: () => void;
   onOpenWorkshop: () => void;
   onOpenMap: () => void;
+  onOpenNotes: () => void;
   onOpenInteract: () => void;
   onTogglePause: () => void;
   onSelectWeapon: (id: WeaponId) => void;
   onTriggerSteam: () => void;
   onSkipCooldown: () => void;
+  onExitExploration: () => void;
+  onCloseDialogue: () => void;
+  onTriggerDialogueAction: () => void;
 }
 
 function formatCooldown(seconds: number): string {
@@ -48,12 +58,432 @@ export function GameHud({
   onToggleMute,
   onOpenWorkshop,
   onOpenMap,
+  onOpenNotes,
   onOpenInteract,
   onTogglePause,
   onSelectWeapon,
   onTriggerSteam,
   onSkipCooldown,
+  onExitExploration,
+  onCloseDialogue,
+  onTriggerDialogueAction,
 }: GameHudProps) {
+  const paperCount = hud.collectedPaperTowns.length;
+  const paperTotal = TRADING_TOWN_IDS.length;
+
+  // =========================================================================
+  // TOWN EXPLORATION HUD
+  // =========================================================================
+  if (hud.playMode === 'TOWN_EXPLORE') {
+    const townId = hud.exploreLocationId;
+    const townDef = townId ? LOCATIONS[townId] : null;
+    const hasTownPaper = townId ? hud.collectedPaperTowns.includes(townId) : false;
+
+    return (
+      <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4 md:p-5">
+        {/* TOP BAR */}
+        <div className="flex flex-col gap-3">
+          <div className="flex items-start justify-between gap-4">
+            {/* Top-Left: Town Name + Torn Paper Status + Coins */}
+            <div className="pointer-events-auto flex flex-col gap-2 rounded-md border border-[#F2EDE4]/14 bg-[#181615]/90 px-4 py-3 backdrop-blur-sm min-w-[260px]">
+              <div className="flex items-center justify-between gap-3">
+                <span className="font-display text-xl font-bold text-[#F6F2EA]">
+                  {hud.exploreLocationName || 'Town Square'}
+                </span>
+                <span className="font-mono text-xs font-bold text-[#F5BE49] tabular-nums">
+                  {hud.coins.toLocaleString()} Coins
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-3 border-t border-[#F2EDE4]/10 pt-2 text-xs">
+                <span className="text-[#AFA598]">Town Paper Piece</span>
+                <span
+                  className={`font-semibold ${
+                    hasTownPaper ? 'text-[#6BE694]' : 'text-[#F5BE49]'
+                  }`}
+                >
+                  {hasTownPaper
+                    ? `Found ("${townDef?.paperFragment ?? ''}")`
+                    : 'Hidden in Town'}
+                </span>
+              </div>
+            </div>
+
+            {/* Top-Center: Walk / Interact Guide */}
+            <div className="pointer-events-auto flex flex-col items-center gap-2">
+              <div className="flex flex-wrap items-center justify-center gap-3 rounded-md border border-[#6BE694]/35 bg-[#181615]/90 px-4 py-2 text-xs text-[#E5DFD5] backdrop-blur-sm">
+                <span className="font-semibold text-[#6BE694]">
+                  Town Exploration
+                </span>
+                <span aria-hidden="true" className="text-[#6E675E]">
+                  ·
+                </span>
+                <span>WASD / Arrows to Walk</span>
+                <span aria-hidden="true" className="text-[#6E675E]">
+                  ·
+                </span>
+                <span>E to Talk or Pick Up Paper</span>
+              </div>
+
+              {hud.explorePrompt && !hud.activeDialogue && (
+                <div className="rounded-md border border-[#F5BE49]/50 bg-[#1B1813]/92 px-4 py-1.5 text-xs font-semibold text-[#F6E4B8] backdrop-blur-sm">
+                  {hud.explorePrompt}
+                </div>
+              )}
+            </div>
+
+            {/* Top-Right: Notes, Return to Train, Mute, Pause */}
+            <div className="pointer-events-auto flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenNotes}
+                className={`inline-flex items-center gap-2 rounded-md px-3.5 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  hud.paperComplete
+                    ? 'bg-[#6BE694] text-[#101C14] hover:bg-[#82F0A6]'
+                    : 'border border-[#F5BE49]/40 bg-[#1F1C16]/92 text-[#F5BE49] hover:border-[#F5BE49]'
+                }`}
+              >
+                <FileTextIcon className="h-4 w-4" />
+                <span>
+                  Notes ({paperCount}/{paperTotal})
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onExitExploration}
+                className="inline-flex items-center gap-2 rounded-md bg-[#E89020] px-4 py-2.5 text-sm font-semibold text-[#161412] transition-colors hover:bg-[#F3A033] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <TrainIcon className="h-4 w-4" />
+                <span>Return to Train</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleMute}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-[#F2EDE4]/15 bg-[#181615]/88 text-[#E5DFD5] transition-colors hover:border-[#E89020]/50 cursor-pointer"
+                aria-label={muted ? 'Unmute sound' : 'Mute sound'}
+              >
+                {muted ? (
+                  <VolumeOffIcon className="h-4 w-4" />
+                ) : (
+                  <VolumeOnIcon className="h-4 w-4" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={onTogglePause}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-[#F2EDE4]/15 bg-[#181615]/88 text-[#E5DFD5] transition-colors hover:border-[#E89020]/50 cursor-pointer"
+                aria-label="Pause game"
+              >
+                <PauseIcon className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {hud.bannerMessage && (
+            <div className="mx-auto rounded-md border border-[#F5BE49]/45 bg-[#181615]/94 px-5 py-2 text-center text-sm font-semibold text-[#F6E4C4] backdrop-blur-sm">
+              {hud.bannerMessage}
+            </div>
+          )}
+        </div>
+
+        {/* BOTTOM BAR: Active NPC Dialogue Box or Compact Controls */}
+        <div className="flex flex-col items-center">
+          {hud.activeDialogue ? (
+            <div className="pointer-events-auto w-full max-w-2xl rounded-lg border border-[#F5BE49]/45 bg-[#191715]/96 p-5 text-[#F2EDE4] shadow-2xl backdrop-blur-md">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <UserIcon className="h-4 w-4 text-[#F5BE49]" />
+                  <span className="font-display text-xl font-bold text-[#F6F2EA]">
+                    {hud.activeDialogue.npcName}
+                  </span>
+                  <span className="text-xs text-[#AFA598]">
+                    · {hud.activeDialogue.npcRole}
+                  </span>
+                </div>
+                <span className="font-mono text-xs text-[#8E867B]">
+                  Press E or Esc to close
+                </span>
+              </div>
+
+              <p className="mt-2.5 text-sm leading-relaxed text-[#E5DFD5]">
+                &ldquo;{hud.activeDialogue.text}&rdquo;
+              </p>
+
+              <div className="mt-4 flex flex-wrap items-center justify-end gap-2.5">
+                {hud.activeDialogue.actionKind &&
+                  hud.activeDialogue.actionKind !== 'none' &&
+                  hud.activeDialogue.actionLabel && (
+                    <button
+                      type="button"
+                      onClick={onTriggerDialogueAction}
+                      className="inline-flex items-center gap-2 rounded-md bg-[#6BE694] px-4 py-2 text-xs font-bold text-[#101C14] transition-colors hover:bg-[#82F0A6] whitespace-nowrap cursor-pointer"
+                    >
+                      <CheckIcon className="h-3.5 w-3.5" />
+                      <span>{hud.activeDialogue.actionLabel}</span>
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  onClick={onCloseDialogue}
+                  className="rounded-md border border-[#F2EDE4]/18 bg-[#252220] px-4 py-2 text-xs font-semibold text-[#E5DFD5] transition-colors hover:border-[#E89020]/50 whitespace-nowrap cursor-pointer"
+                >
+                  Continue Walking
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-md border border-[#F2EDE4]/10 bg-[#181615]/82 px-4 py-2 text-xs text-[#CFC6B8] backdrop-blur-sm">
+              Walk south to the Station Gate or click Return to Train to board
+              your locomotive · Press N for Notes
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // WAREHOUSE RAID EXPLORATION HUD (Walk & Fight with Invincible Krag Bot)
+  // =========================================================================
+  if (hud.playMode === 'RAID_EXPLORE') {
+    const pHpRatio =
+      hud.playerMaxHp > 0
+        ? Math.max(0, Math.min(1, hud.playerHp / hud.playerMaxHp))
+        : 0;
+    const pHpColor =
+      pHpRatio > 0.55
+        ? 'bg-[#3C9A6E]'
+        : pHpRatio > 0.28
+          ? 'bg-[#E89020]'
+          : 'bg-[#DC3B3B]';
+    const raidPct =
+      hud.raidTargetKills > 0
+        ? Math.min(100, (hud.raidKills / hud.raidTargetKills) * 100)
+        : 0;
+
+    return (
+      <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4 md:p-5">
+        {/* TOP BAR */}
+        <div className="flex flex-col gap-3">
+          <div className="flex items-start justify-between gap-4">
+            {/* Top-Left: Player Personal HP + Invincible Krag Status */}
+            <div className="pointer-events-auto flex flex-col gap-2 rounded-md border border-[#F2EDE4]/14 bg-[#181615]/92 px-4 py-3 backdrop-blur-sm min-w-[266px]">
+              <div className="flex items-center justify-between gap-4 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#F2EDE4]">
+                  <HeartIcon className="h-3.5 w-3.5 text-[#F06868]" />
+                  <span>Your Health</span>
+                </span>
+                <span className="font-mono font-bold text-[#F2EDE4] tabular-nums">
+                  {hud.playerHp} / {hud.playerMaxHp}
+                </span>
+              </div>
+              <div className="h-2.5 w-full overflow-hidden rounded-sm bg-[#2B2825]">
+                <div
+                  className={`h-full transition-all duration-150 ${pHpColor}`}
+                  style={{ width: `${pHpRatio * 100}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3 border-t border-[#F2EDE4]/10 pt-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#F5BE49]">
+                  <ShieldIcon className="h-3.5 w-3.5" />
+                  <span>Krag: Invincible Ally</span>
+                </span>
+                <span className="font-mono text-[#CFC6B8] tabular-nums">
+                  {hud.coins.toLocaleString()} Coins
+                </span>
+              </div>
+            </div>
+
+            {/* Top-Center: Raid Target Progress (Kill 30 Zombies) */}
+            <div className="pointer-events-auto flex flex-col items-center gap-2">
+              <div className="w-80 rounded-md border border-[#E89020]/45 bg-[#181615]/92 px-4 py-2.5 backdrop-blur-sm">
+                <div className="flex items-center justify-between gap-3 text-xs">
+                  <span className="font-display text-base font-bold text-[#F6F2EA]">
+                    {hud.exploreLocationName || 'Warehouse Raid'}
+                  </span>
+                  <span className="font-mono text-sm font-bold text-[#F5BE49] tabular-nums">
+                    {hud.raidKills} / {hud.raidTargetKills} Zombies
+                  </span>
+                </div>
+                <div className="mt-1.5 h-2 w-full overflow-hidden rounded-sm bg-[#2B2825]">
+                  <div
+                    className="h-full bg-[#E89020] transition-all duration-150"
+                    style={{ width: `${raidPct}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Top-Right: Retreat to Train, Mute, Pause */}
+            <div className="pointer-events-auto flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onExitExploration}
+                className="inline-flex items-center gap-2 rounded-md border border-[#F2EDE4]/18 bg-[#1B1918]/92 px-4 py-2.5 text-sm font-semibold text-[#F2EDE4] transition-colors hover:border-[#E89020]/60 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <TrainIcon className="h-4 w-4 text-[#E89020]" />
+                <span>
+                  {hud.raidOutcome === 'VICTORY'
+                    ? 'Return to Train'
+                    : 'Retreat to Train'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleMute}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-[#F2EDE4]/15 bg-[#181615]/88 text-[#E5DFD5] transition-colors hover:border-[#E89020]/50 cursor-pointer"
+                aria-label={muted ? 'Unmute sound' : 'Mute sound'}
+              >
+                {muted ? (
+                  <VolumeOffIcon className="h-4 w-4" />
+                ) : (
+                  <VolumeOnIcon className="h-4 w-4" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={onTogglePause}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-[#F2EDE4]/15 bg-[#181615]/88 text-[#E5DFD5] transition-colors hover:border-[#E89020]/50 cursor-pointer"
+                aria-label="Pause game"
+              >
+                <PauseIcon className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {hud.bannerMessage && (
+            <div className="mx-auto rounded-md border border-[#E89020]/45 bg-[#181615]/92 px-5 py-2 text-center text-sm font-semibold text-[#F6E4C4] backdrop-blur-sm">
+              {hud.bannerMessage}
+            </div>
+          )}
+        </div>
+
+        {/* CENTER RESULT MODAL FOR RAID VICTORY OR DEFEAT */}
+        {(hud.raidOutcome === 'VICTORY' || hud.raidOutcome === 'DEFEAT') && (
+          <div className="pointer-events-auto mx-auto w-full max-w-md rounded-lg border border-[#F2EDE4]/18 bg-[#1A1816]/96 p-7 text-center text-[#F2EDE4] shadow-2xl backdrop-blur-md">
+            <div
+              className={`text-xs font-semibold uppercase tracking-wider ${
+                hud.raidOutcome === 'VICTORY'
+                  ? 'text-[#6BE694]'
+                  : 'text-[#F28B82]'
+              }`}
+            >
+              {hud.raidOutcome === 'VICTORY'
+                ? 'Warehouse Cleared'
+                : 'Emergency Extraction'}
+            </div>
+            <h2 className="mt-1 font-display text-4xl font-bold text-[#F6F2EA]">
+              {hud.raidOutcome === 'VICTORY' ? 'Raid Victory!' : 'Wounded — Retreated'}
+            </h2>
+
+            {hud.raidOutcome === 'VICTORY' ? (
+              <>
+                <div className="mt-3 font-mono text-3xl font-bold text-[#F5BE49] tabular-nums">
+                  +{hud.raidCoinsReward.toLocaleString()} Coins
+                </div>
+                <p className="mt-2 text-sm leading-relaxed text-[#CFC6B8]">
+                  You and Krag eliminated all {hud.raidTargetKills} zombies inside{' '}
+                  {hud.exploreLocationName} and hauled the bullion crates straight
+                  back to your locomotive.
+                </p>
+              </>
+            ) : (
+              <p className="mt-3 text-sm leading-relaxed text-[#CFC6B8]">
+                Your health dropped to zero, so Krag held off the horde and
+                pulled you safely back to the locomotive. Your train and coins
+                are intact—regroup and try the raid again!
+              </p>
+            )}
+
+            <button
+              type="button"
+              onClick={onExitExploration}
+              className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-md bg-[#E89020] px-5 py-3 text-sm font-bold text-[#161412] transition-colors hover:bg-[#F3A033] whitespace-nowrap cursor-pointer"
+            >
+              <TrainIcon className="h-4 w-4" />
+              <span>Return to Locomotive</span>
+            </button>
+          </div>
+        )}
+
+        {/* BOTTOM BAR: Weapon Hotbar + Ammo + On-Foot Controls */}
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="hidden lg:block rounded-md border border-[#F2EDE4]/10 bg-[#181615]/84 px-3.5 py-2 text-xs text-[#CFC6B8]">
+            WASD Move · Mouse Aim &amp; Shoot · R Reload · Stay near Krag for cover
+          </div>
+
+          <div className="pointer-events-auto mx-auto flex items-center gap-2 rounded-md border border-[#F2EDE4]/10 bg-[#181615]/90 px-3 py-2 backdrop-blur-sm">
+            <div className="flex items-center gap-1">
+              {WEAPON_ORDER.map((id) => {
+                const def = WEAPONS[id];
+                const state = hud.weapons[id];
+                const isActive = hud.activeWeapon === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    disabled={!state.unlocked}
+                    onClick={() => onSelectWeapon(id)}
+                    className={`flex items-center gap-1.5 rounded px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      isActive
+                        ? 'bg-[#E89020] text-[#161412] font-semibold'
+                        : state.unlocked
+                          ? 'bg-[#262422] text-[#E5DFD5] hover:bg-[#33302D] cursor-pointer'
+                          : 'bg-[#1D1B1A] text-[#666057] cursor-not-allowed'
+                    }`}
+                  >
+                    <span className="font-mono opacity-75">{def.hotkey}</span>
+                    <span>{def.shortName}</span>
+                    {state.unlocked && (
+                      <span className="font-mono text-[11px] opacity-75">
+                        L{state.level}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mx-1 h-7 w-px bg-[#F2EDE4]/10" />
+
+            <div className="min-w-[88px] px-1 text-right">
+              <div className="text-xs text-[#AFA598]">
+                {hud.reloading
+                  ? 'Reloading'
+                  : WEAPONS[hud.activeWeapon].shortName}
+              </div>
+              <div className="font-mono text-base font-bold text-[#F2EDE4] tabular-nums">
+                {hud.reloading ? (
+                  <span className="text-[#E89020]">
+                    {Math.round(hud.reloadProgress * 100)}%
+                  </span>
+                ) : (
+                  <>
+                    {hud.ammo}
+                    <span className="text-xs font-normal text-[#8E867B]">
+                      /{hud.maxAmmo}
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="hidden xl:block rounded-md border border-[#F2EDE4]/10 bg-[#181615]/84 px-3.5 py-2 text-xs text-[#6BE694]">
+            Walk over green Medkits for +35 HP
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // MAIN LOCOMOTIVE OVERWORLD HUD
+  // =========================================================================
   const activeLoco = LOCOMOTIVES[hud.locomotiveId];
   const hpRatio = hud.maxHp > 0 ? Math.max(0, Math.min(1, hud.hp / hud.maxHp)) : 0;
   const hullStatus =
@@ -65,7 +495,6 @@ export function GameHud({
         ? 'bg-[#E89020]'
         : 'bg-[#DC3B3B]';
 
-  // Determine whether the player can currently afford at least one weapon or train upgrade
   const canAffordUpgrade =
     WEAPON_ORDER.some((id) => {
       const w = hud.weapons[id];
@@ -328,8 +757,26 @@ export function GameHud({
             )}
           </div>
 
-          {/* Top-Right: Route Map, Workshop, Mute, Pause/Save */}
+          {/* Top-Right: Notes, Route Map, Workshop, Mute, Pause/Save */}
           <div className="pointer-events-auto flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenNotes}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                hud.paperComplete
+                  ? 'bg-[#6BE694] text-[#101C14] hover:bg-[#82F0A6]'
+                  : paperCount > 0
+                    ? 'border border-[#F5BE49]/45 bg-[#1E1B16]/90 text-[#F5BE49] hover:border-[#F5BE49]'
+                    : 'border border-[#F2EDE4]/15 bg-[#181615]/88 text-[#E5DFD5] hover:border-[#E89020]/50'
+              }`}
+              title="Inspect Torn Town Papers (N)"
+            >
+              <FileTextIcon className="h-4 w-4" />
+              <span>
+                Notes {paperCount}/{paperTotal}
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={onOpenMap}
@@ -342,8 +789,8 @@ export function GameHud({
               }`}
               title={
                 hud.crew.survivorAboard
-                  ? 'Open Wasteland Route Map (M)'
-                  : 'Drive Forward to Ashford Signal Box (360 m) and rescue Eli during intermission to unlock Route Map'
+                  ? 'Open Valley Route Map (M)'
+                  : 'Drive Forward to Ashford Signal Box (720 m) and rescue Eli during intermission to unlock Route Map'
               }
             >
               {hud.crew.survivorAboard ? (
@@ -504,7 +951,7 @@ export function GameHud({
 
         {/* Bottom-Right: Compact Controls Reminder */}
         <div className="hidden xl:block rounded-md border border-[#F2EDE4]/8 bg-[#181615]/75 px-3.5 py-2 text-xs text-[#AFA598]">
-          D / A Drive · E Interact · M Map · Esc Save/Pause
+          D / A Drive · E Interact · M Map · N Notes · Esc Save
         </div>
       </div>
     </div>

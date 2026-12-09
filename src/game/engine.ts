@@ -2,6 +2,7 @@ import { soundEngine } from './audio';
 import {
   calculateCargoPayout,
   CAMERA_ZOOM,
+  COMPLETE_PAPER_MESSAGE,
   DAY_DURATION_SECONDS,
   getLocomotiveMaxForwardPxPerSec,
   getLocomotiveMaxSpeedKmh,
@@ -16,6 +17,7 @@ import {
   LOCOMOTIVES,
   LOOP_CIRCUMFERENCE_METERS,
   PIXELS_PER_METER,
+  RAID_TARGET_ZOMBIES,
   RIVER_CROSSINGS,
   signedRingDeltaPx,
   STATION_INTERACT_RADIUS,
@@ -26,6 +28,15 @@ import {
   WEAPONS,
   wrapMeters,
 } from './catalog';
+import {
+  buildRaidLayout,
+  buildTownLayout,
+  pointHitsBulletObstacle,
+  resolveCircleWorldCollision,
+  type RaidLayout,
+  type TownLayout,
+} from './exploration';
+import { renderExplorationScene } from './explorationRenderer';
 import {
   type RenderCoin,
   type RenderDecal,
@@ -40,6 +51,7 @@ import {
 } from './renderer';
 import { writeSaveSlot } from './saves';
 import type {
+  ActiveDialogue,
   CargoContract,
   CrewState,
   GameState,
@@ -48,6 +60,7 @@ import type {
   LocomotiveId,
   MapLocationDefinition,
   PlayerWeaponState,
+  PlayMode,
   SaveGameData,
   TrainUpgradeId,
   TrainUpgradesState,
@@ -215,6 +228,48 @@ export class IronLineEngine {
   private floatingTexts: RenderFloatingText[] = [];
   private lightningArcs: LightningEntity[] = [];
 
+  // On-foot Town Exploration, Warehouse Raid Exploration & 6-Town Torn Paper Mystery
+  private playMode: PlayMode = 'TRAIN';
+  private exploreLocationId: LocationId | null = null;
+  private townLayout: TownLayout | null = null;
+  private raidLayout: RaidLayout | null = null;
+  private activeDialogue: ActiveDialogue | null = null;
+  private explorePrompt: string | null = null;
+  private collectedPaperTowns: LocationId[] = [];
+
+  private playerHp = 100;
+  private playerMaxHp = 100;
+  private playerX = 780;
+  private playerY = 955;
+  private playerAngle = -Math.PI / 2;
+  private playerWalkPhase = 0;
+  private playerHitFlash = 0;
+  private playerInvuln = 0;
+  private exploreCamX = 780;
+  private exploreCamY = 820;
+
+  // Krag AI Bot Fighter (Invincible Ally in Warehouse Raids)
+  private kragX = 660;
+  private kragY = 815;
+  private kragAngle = -Math.PI / 2;
+  private kragWalkPhase = 0;
+  private kragFireCooldown = 0;
+  private kragMuzzleFlash = 0;
+
+  // Warehouse Raid combat state (kill 30 zombies to win)
+  private raidKills = 0;
+  private raidSpawned = 0;
+  private raidSpawnTimer = 0;
+  private raidOutcome: 'ACTIVE' | 'VICTORY' | 'DEFEAT' | null = null;
+  private raidCoinsReward = 0;
+  private raidZombies: ZombieEntity[] = [];
+  private raidProjectiles: ProjectileEntity[] = [];
+  private raidMedkits: Array<{ id: number; x: number; y: number; bob: number }> = [];
+  private raidCoins: RenderCoin[] = [];
+  private raidParticles: RenderParticle[] = [];
+  private raidDecals: RenderDecal[] = [];
+  private raidFloatingTexts: RenderFloatingText[] = [];
+
   private keys = new Set<string>();
   private mouseDown = false;
   private mouseScreenX = 640;
@@ -379,11 +434,33 @@ export class IronLineEngine {
     this.decals = [];
     this.floatingTexts = [];
     this.lightningArcs = [];
+    this.playMode = 'TRAIN';
+    this.exploreLocationId = null;
+    this.townLayout = null;
+    this.raidLayout = null;
+    this.activeDialogue = null;
+    this.explorePrompt = null;
+    this.collectedPaperTowns = [];
+    this.playerHp = 100;
+    this.playerMaxHp = 100;
+    this.playerHitFlash = 0;
+    this.playerInvuln = 0;
+    this.raidKills = 0;
+    this.raidSpawned = 0;
+    this.raidOutcome = null;
+    this.raidCoinsReward = 0;
+    this.raidZombies = [];
+    this.raidProjectiles = [];
+    this.raidMedkits = [];
+    this.raidCoins = [];
+    this.raidParticles = [];
+    this.raidDecals = [];
+    this.raidFloatingTexts = [];
     this.keys.clear();
     this.mouseDown = false;
 
     this.showBanner(
-      `Day 1 · North Railhead · Wave 1 (${this.waveTotalZombies} Zombies) · Drive Forward (D) along the continuous loop`,
+      `Day 1 · North Railhead · Wave 1 (${this.waveTotalZombies} Zombies) · Drive Forward (D) through the green countryside loop`,
       4.0
     );
     this.emitHud();
@@ -443,6 +520,7 @@ export class IronLineEngine {
       nextContractSeq: this.nextContractSeq,
       deliveriesCompleted: this.deliveriesCompleted,
       steamCharge: this.steamCharge,
+      collectedPaperTowns: [...this.collectedPaperTowns],
     };
   }
 
@@ -559,6 +637,11 @@ export class IronLineEngine {
     this.nextContractSeq = Math.max(10, data.nextContractSeq ?? 10);
     this.deliveriesCompleted = Math.max(0, data.deliveriesCompleted ?? 0);
     this.steamCharge = Math.max(0, Math.min(100, data.steamCharge ?? 100));
+    this.collectedPaperTowns = Array.isArray(data.collectedPaperTowns)
+      ? data.collectedPaperTowns.filter((id): id is LocationId =>
+          TRADING_TOWN_IDS.includes(id)
+        )
+      : [];
 
     this.setGameState('PLAYING');
     this.showBanner(
@@ -647,19 +730,25 @@ export class IronLineEngine {
   }
 
   private getRegionLabel(): string {
+    if (this.playMode === 'TOWN_EXPLORE' && this.townLayout) {
+      return `${this.townLayout.name} · On Foot`;
+    }
+    if (this.playMode === 'RAID_EXPLORE' && this.raidLayout) {
+      return `${this.raidLayout.name} · Warehouse Raid`;
+    }
     const nearby = this.getNearbyLocation();
     if (nearby) return nearby.name;
     const m = wrapMeters(this.trainX / PIXELS_PER_METER);
-    if (m < 220 || m >= 7000) return 'North Railhead';
-    if (m < 1000) return 'Millbrook Canal Valley';
-    if (m < 1900) return 'Redwater Gorge Line';
-    if (m < 2750) return 'Coal Creek Highlands';
-    if (m < 3550) return 'Foundry Industrial Belt';
-    if (m < 4100) return 'Hope Valley Basin';
-    if (m < 4800) return 'Cinder Ridge Curve';
-    if (m < 5450) return 'Ironworks Yard Approach';
-    if (m < 6200) return 'Blackwater Rapids Line';
-    return 'Pinecrest Highland Ridge';
+    if (m < 440 || m >= 14000) return 'North Railhead Meadows';
+    if (m < 2000) return 'Millbrook Green Valley';
+    if (m < 3800) return 'Redwater River Crossing';
+    if (m < 5500) return 'Meadow Creek Highlands';
+    if (m < 7100) return 'Foundry Green Belt';
+    if (m < 8200) return 'Hope Valley Basin';
+    if (m < 9600) return 'Hillcrest Clover Ridge';
+    if (m < 10900) return 'Grand Trainyard Meadows';
+    if (m < 12400) return 'Silver Rapids Valley';
+    return 'Pinecrest Highland Woods';
   }
 
   private startWave(nextWave: number) {
@@ -695,13 +784,14 @@ export class IronLineEngine {
   }
 
   public openMap() {
+    if (this.playMode !== 'TRAIN') return;
     if (this.gameState === 'MAP') {
       this.setGameState('PLAYING');
       return;
     }
     if (!this.crew.survivorAboard) {
       this.showBanner(
-        'Map Locked — Drive Forward (D) to Ashford Signal Box (360m) & rescue Eli during intermission',
+        'Map Locked — Drive Forward (D) to Ashford Signal Box (720m) & rescue Eli during intermission',
         3.6
       );
       soundEngine.playReload();
@@ -711,13 +801,321 @@ export class IronLineEngine {
     if (
       this.gameState === 'PLAYING' ||
       this.gameState === 'WORKSHOP' ||
-      this.gameState === 'INTERACT'
+      this.gameState === 'INTERACT' ||
+      this.gameState === 'NOTES'
     ) {
       this.setGameState('MAP');
     }
   }
 
+  public openNotes() {
+    if (this.gameState === 'TITLE_MENU' || this.gameState === 'GAME_OVER') return;
+    if (this.gameState === 'NOTES') {
+      this.setGameState('PLAYING');
+      return;
+    }
+    this.activeDialogue = null;
+    this.setGameState('NOTES');
+  }
+
+  public closeNotes() {
+    if (this.gameState === 'NOTES') {
+      this.setGameState('PLAYING');
+    }
+  }
+
+  public enterTownExploration(locId?: LocationId): boolean {
+    const target = locId ? LOCATIONS[locId] : this.getNearbyLocation();
+    if (!target || target.kind !== 'town') return false;
+    if (this.wavePhase !== 'COOLDOWN') {
+      this.showBanner('Clear the wave before stepping off the train into town', 2.6);
+      this.emitHud();
+      return false;
+    }
+
+    const layout = buildTownLayout(target.id);
+    this.playMode = 'TOWN_EXPLORE';
+    this.exploreLocationId = target.id;
+    this.townLayout = layout;
+    this.raidLayout = null;
+    this.activeDialogue = null;
+    this.explorePrompt = null;
+    this.playerX = layout.spawnX;
+    this.playerY = layout.spawnY;
+    this.playerAngle = -Math.PI / 2;
+    this.playerWalkPhase = 0;
+    this.exploreCamX = this.playerX;
+    this.exploreCamY = this.playerY - 60;
+    this.trainVx = 0;
+    this.keys.clear();
+    this.mouseDown = false;
+    this.setGameState('PLAYING');
+
+    const hasPaper = this.collectedPaperTowns.includes(target.id);
+    this.showBanner(
+      hasPaper
+        ? `Exploring ${target.name} · WASD to Walk · E to talk to townsfolk`
+        : `Exploring ${target.name} · Meet NPCs & search town for 1 Torn Paper Scrap!`,
+      4.2
+    );
+    soundEngine.playReload();
+    this.emitHud();
+    return true;
+  }
+
+  public startWarehouseRaidExploration(locId?: LocationId): boolean {
+    const target = locId ? LOCATIONS[locId] : this.getNearbyLocation();
+    if (
+      this.wavePhase !== 'COOLDOWN' ||
+      !this.crew.pillagerAboard ||
+      !target ||
+      target.kind !== 'warehouse'
+    ) {
+      return false;
+    }
+    if (!isWarehouseStocked(target.id, this.warehouses, this.wave)) {
+      return false;
+    }
+
+    const layout = buildRaidLayout(target.id);
+    this.playMode = 'RAID_EXPLORE';
+    this.exploreLocationId = target.id;
+    this.raidLayout = layout;
+    this.townLayout = null;
+    this.activeDialogue = null;
+    this.explorePrompt = null;
+
+    this.playerX = layout.spawnX;
+    this.playerY = layout.spawnY;
+    this.playerAngle = -Math.PI / 2;
+    this.playerWalkPhase = 0;
+    this.playerHp = this.playerMaxHp;
+    this.playerHitFlash = 0;
+    this.playerInvuln = 0.6;
+    this.exploreCamX = this.playerX;
+    this.exploreCamY = this.playerY - 80;
+
+    // Spawn Krag as an autonomous invincible ally fighter right beside the player
+    this.kragX = layout.kragSpawnX;
+    this.kragY = layout.kragSpawnY;
+    this.kragAngle = -Math.PI / 2;
+    this.kragWalkPhase = 0;
+    this.kragFireCooldown = 0.4;
+    this.kragMuzzleFlash = 0;
+
+    this.raidKills = 0;
+    this.raidSpawned = 0;
+    this.raidSpawnTimer = 0.65;
+    this.raidOutcome = 'ACTIVE';
+    this.raidCoinsReward = 0;
+    this.raidZombies = [];
+    this.raidProjectiles = [];
+    this.raidCoins = [];
+    this.raidParticles = [];
+    this.raidDecals = [];
+    this.raidFloatingTexts = [];
+    // Two tactical starter medkits tucked inside the warehouse
+    this.raidMedkits = [
+      { id: this.nextEntityId++, x: 350, y: 500, bob: 0.4 },
+      { id: this.nextEntityId++, x: 1130, y: 500, bob: 2.1 },
+    ];
+
+    this.trainVx = 0;
+    this.keys.clear();
+    this.mouseDown = false;
+    this.reloading = false;
+    this.setGameState('PLAYING');
+
+    soundEngine.playSteamWhistleBlast();
+    this.showBanner(
+      `RAID: ${target.name} · Fight alongside invincible Krag — Kill ${RAID_TARGET_ZOMBIES} zombies to win!`,
+      4.5
+    );
+    this.emitHud();
+    return true;
+  }
+
+  public exitExploration() {
+    if (this.playMode === 'TRAIN') return;
+    const prevMode = this.playMode;
+    this.playMode = 'TRAIN';
+    this.exploreLocationId = null;
+    this.townLayout = null;
+    this.raidLayout = null;
+    this.activeDialogue = null;
+    this.explorePrompt = null;
+    this.raidOutcome = null;
+    this.raidZombies = [];
+    this.raidProjectiles = [];
+    this.raidMedkits = [];
+    this.raidCoins = [];
+    this.raidParticles = [];
+    this.raidDecals = [];
+    this.raidFloatingTexts = [];
+    this.keys.clear();
+    this.mouseDown = false;
+    if (this.playerHp <= 0) {
+      this.playerHp = this.playerMaxHp;
+    }
+    this.setGameState('PLAYING');
+    soundEngine.playReload();
+    this.showBanner(
+      prevMode === 'RAID_EXPLORE'
+        ? 'Back aboard your locomotive · Wave intermission resumed'
+        : 'Boarded your locomotive at the station platform',
+      2.8
+    );
+    this.emitHud();
+  }
+
+  public closeDialogue() {
+    this.activeDialogue = null;
+    this.emitHud();
+  }
+
+  public triggerDialogueAction() {
+    const dlg = this.activeDialogue;
+    if (!dlg) return;
+    this.activeDialogue = null;
+    if (dlg.actionKind === 'open_freight') {
+      this.setGameState('INTERACT');
+      return;
+    }
+    if (dlg.actionKind === 'heal_player') {
+      this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 50);
+      soundEngine.playUpgrade();
+      this.raidFloatingTexts.push({
+        x: this.playerX,
+        y: this.playerY - 34,
+        text: '+50 PERSONAL HP',
+        color: '#6BE694',
+        life: 1.2,
+        maxLife: 1.2,
+        scale: 1.15,
+      });
+      this.showBanner(
+        `Rested with ${dlg.npcName} · Personal Health restored to ${Math.ceil(this.playerHp)}/${this.playerMaxHp}`,
+        3.0
+      );
+    }
+    this.emitHud();
+  }
+
+  private collectTownPaper(townId: LocationId) {
+    if (this.collectedPaperTowns.includes(townId)) return;
+    const loc = LOCATIONS[townId];
+    this.collectedPaperTowns.push(townId);
+    const count = this.collectedPaperTowns.length;
+    const allFound = TRADING_TOWN_IDS.every((id) =>
+      this.collectedPaperTowns.includes(id)
+    );
+
+    soundEngine.playCoinPickup();
+    soundEngine.playUpgrade();
+    this.score += 250;
+    this.saveHighScore();
+
+    this.raidFloatingTexts.push({
+      x: this.playerX,
+      y: this.playerY - 40,
+      text: `PAPER ${count}/6: "${loc.paperFragment ?? ''}"`,
+      color: '#FFE48F',
+      life: 2.1,
+      maxLife: 2.1,
+      scale: 1.25,
+    });
+
+    if (allFound) {
+      this.showBanner(
+        `ALL 6 PAPERS ASSEMBLED: "${COMPLETE_PAPER_MESSAGE}"`,
+        6.5
+      );
+      this.autosave('Autosave · Complete Paper Assembled');
+      this.setGameState('NOTES');
+    } else {
+      this.showBanner(
+        `Found Torn Paper (${count}/6) in ${loc.name}: "${loc.paperFragment}" · Press N to inspect Notes`,
+        4.6
+      );
+      this.autosave(`Autosave · Paper ${count}/6`);
+      this.emitHud();
+    }
+  }
+
+  private interactInExploration() {
+    if (this.playMode === 'TOWN_EXPLORE' && this.townLayout) {
+      if (this.activeDialogue) {
+        this.activeDialogue = null;
+        this.emitHud();
+        return;
+      }
+
+      // 1. Torn paper scrap pickup
+      const paper = this.townLayout.paperItem;
+      if (
+        !this.collectedPaperTowns.includes(paper.townId) &&
+        Math.hypot(this.playerX - paper.x, this.playerY - paper.y) <= 78
+      ) {
+        this.collectTownPaper(paper.townId);
+        return;
+      }
+
+      // 2. Nearby town NPC conversation
+      let closestNpc = null;
+      let closestDist = 92;
+      for (const npc of this.townLayout.npcs) {
+        const d = Math.hypot(this.playerX - npc.x, this.playerY - npc.y);
+        if (d < closestDist) {
+          closestDist = d;
+          closestNpc = npc;
+        }
+      }
+      if (closestNpc) {
+        this.activeDialogue = {
+          npcName: closestNpc.name,
+          npcRole: closestNpc.role,
+          text: closestNpc.dialogue,
+          actionKind: closestNpc.actionKind,
+          actionLabel: closestNpc.actionLabel,
+        };
+        soundEngine.playReload();
+        this.emitHud();
+        return;
+      }
+
+      // 3. Boarding gate back to locomotive
+      const ex = this.townLayout.exitRect;
+      if (
+        this.playerX >= ex.x - 24 &&
+        this.playerX <= ex.x + ex.w + 24 &&
+        this.playerY >= ex.y - 24 &&
+        this.playerY <= ex.y + ex.h + 24
+      ) {
+        this.exitExploration();
+        return;
+      }
+    } else if (this.playMode === 'RAID_EXPLORE' && this.raidLayout) {
+      if (this.raidOutcome === 'VICTORY' || this.raidOutcome === 'DEFEAT') {
+        this.exitExploration();
+        return;
+      }
+      const ex = this.raidLayout.exitRect;
+      if (
+        this.playerX >= ex.x - 20 &&
+        this.playerX <= ex.x + ex.w + 20 &&
+        this.playerY >= ex.y - 20 &&
+        this.playerY <= ex.y + ex.h + 20
+      ) {
+        this.exitExploration();
+      }
+    }
+  }
+
   public openInteract() {
+    if (this.playMode !== 'TRAIN') {
+      this.interactInExploration();
+      return;
+    }
     if (this.gameState === 'INTERACT') {
       this.setGameState('PLAYING');
       return;
@@ -742,7 +1140,8 @@ export class IronLineEngine {
     if (
       this.gameState === 'PLAYING' ||
       this.gameState === 'WORKSHOP' ||
-      this.gameState === 'MAP'
+      this.gameState === 'MAP' ||
+      this.gameState === 'NOTES'
     ) {
       this.lastRaidSummary = null;
       this.lastDeliverySummary = null;
@@ -1184,66 +1583,8 @@ export class IronLineEngine {
   }
 
   public raidCurrentWarehouse(): boolean {
-    const loc = this.getNearbyLocation();
-    if (
-      this.wavePhase !== 'COOLDOWN' ||
-      !this.crew.pillagerAboard ||
-      !loc ||
-      loc.kind !== 'warehouse'
-    ) {
-      return false;
-    }
-    if (!isWarehouseStocked(loc.id, this.warehouses, this.wave)) return false;
-
-    const minLoot = loc.warehouseLootMin ?? 170;
-    const maxLoot = loc.warehouseLootMax ?? 230;
-    const waveScaleBonus = Math.max(0, this.wave - 1) * 20;
-    const haul =
-      Math.round(minLoot + Math.random() * (maxLoot - minLoot)) + waveScaleBonus;
-
-    this.coins += haul;
-    this.score += haul * 4;
-    this.saveHighScore();
-
-    const status = this.warehouses[loc.id];
-    status.raidedAtWave = this.wave;
-    status.raidsCompleted += 1;
-
-    const ammoRefilled = true;
-    if (loc.warehouseTier === 3) {
-      for (const id of WEAPON_ORDER) {
-        if (this.weapons[id].unlocked) {
-          this.weapons[id].ammo = getWeaponStats(
-            id,
-            this.weapons[id].level,
-            this.crew.ordnanceAboard
-          ).magSize;
-        }
-      }
-    } else {
-      const active = this.weapons[this.activeWeapon];
-      active.ammo = getWeaponStats(
-        this.activeWeapon,
-        active.level,
-        this.crew.ordnanceAboard
-      ).magSize;
-    }
-    this.reloading = false;
-
-    this.lastRaidSummary = {
-      locationName: loc.name,
-      coins: haul,
-      ammoRefilled,
-    };
-
-    soundEngine.playExplosion();
-    soundEngine.playCoinPickup();
-    this.shakeMag = Math.max(this.shakeMag, 6);
-    this.spawnFloatingText(this.trainX, -96, `+${haul} COINS RAIDED!`, '#F5BE49', 1.3);
-    this.showBanner(`Raided ${loc.name} — Stashed +${haul} Coins!`, 3.4);
-    this.autosave(`Autosave · Raided ${loc.name}`);
-    this.emitHud();
-    return true;
+    // Launch interactive Warehouse Raid Exploration alongside invincible Krag
+    return this.startWarehouseRaidExploration();
   }
 
   public useMechanicDiscountRepair(): boolean {
@@ -1335,10 +1676,16 @@ export class IronLineEngine {
       return;
     }
     if (code === 'Escape' || code === 'KeyP') {
+      if (this.activeDialogue) {
+        this.activeDialogue = null;
+        this.emitHud();
+        return;
+      }
       if (
         this.gameState === 'WORKSHOP' ||
         this.gameState === 'MAP' ||
-        this.gameState === 'INTERACT'
+        this.gameState === 'INTERACT' ||
+        this.gameState === 'NOTES'
       ) {
         this.setGameState('PLAYING');
       } else {
@@ -1346,13 +1693,20 @@ export class IronLineEngine {
       }
       return;
     }
+    if (code === 'KeyN') {
+      this.openNotes();
+      return;
+    }
     if (code === 'KeyB' || code === 'Tab') {
+      if (this.playMode === 'RAID_EXPLORE') return;
       if (
         this.gameState === 'PLAYING' ||
         this.gameState === 'WORKSHOP' ||
         this.gameState === 'MAP' ||
-        this.gameState === 'INTERACT'
+        this.gameState === 'INTERACT' ||
+        this.gameState === 'NOTES'
       ) {
+        this.activeDialogue = null;
         this.setGameState(this.gameState === 'WORKSHOP' ? 'PLAYING' : 'WORKSHOP');
       }
       return;
@@ -1371,7 +1725,7 @@ export class IronLineEngine {
 
     if (code === 'KeyR') {
       this.startReload();
-    } else if (code === 'Space') {
+    } else if (code === 'Space' && this.playMode === 'TRAIN') {
       this.triggerSteamBlast();
     } else if (code === 'Digit1') {
       this.selectWeapon('pistol');
@@ -1552,7 +1906,11 @@ export class IronLineEngine {
     const dt = Math.min(0.05, Math.max(0.001, rawDt));
 
     if (this.gameState === 'PLAYING') {
-      this.updateSimulation(dt);
+      if (this.playMode === 'TRAIN') {
+        this.updateSimulation(dt);
+      } else {
+        this.updateExplorationSimulation(dt);
+      }
     } else if (this.gameState === 'TITLE_MENU') {
       this.time += dt;
       this.trainX += 46 * dt;
@@ -1566,6 +1924,66 @@ export class IronLineEngine {
       this.shakeMag > 0.2 ? (Math.random() - 0.5) * this.shakeMag * 2 : 0;
     const shakeY =
       this.shakeMag > 0.2 ? (Math.random() - 0.5) * this.shakeMag * 2 : 0;
+
+    if (this.playMode !== 'TRAIN') {
+      const exploreZoom = 0.92;
+      renderExplorationScene(ctx, {
+        mode: this.playMode,
+        width: this.viewportW,
+        height: this.viewportH,
+        zoom: exploreZoom,
+        cameraX: this.exploreCamX,
+        cameraY: this.exploreCamY,
+        shakeX,
+        shakeY,
+        time: this.time,
+        townLayout: this.townLayout,
+        raidLayout: this.raidLayout,
+        paperCollected: Boolean(
+          this.townLayout &&
+            this.collectedPaperTowns.includes(this.townLayout.locationId)
+        ),
+        player: {
+          x: this.playerX,
+          y: this.playerY,
+          angle: this.playerAngle,
+          walkPhase: this.playerWalkPhase,
+          weapon: this.activeWeapon,
+          recoil: this.recoil,
+          muzzleFlash: this.muzzleFlash,
+          hitFlash: this.playerHitFlash,
+          hp: this.playerHp,
+          maxHp: this.playerMaxHp,
+        },
+        krag: {
+          active: this.playMode === 'RAID_EXPLORE',
+          x: this.kragX,
+          y: this.kragY,
+          angle: this.kragAngle,
+          walkPhase: this.kragWalkPhase,
+          muzzleFlash: this.kragMuzzleFlash,
+        },
+        medkits: this.raidMedkits,
+        zombies: this.raidZombies,
+        projectiles: this.raidProjectiles,
+        coins: this.raidCoins,
+        particles: this.raidParticles,
+        decals: this.raidDecals,
+        floatingTexts: this.raidFloatingTexts,
+        mouseScreenX: this.mouseScreenX,
+        mouseScreenY: this.mouseScreenY,
+        reloading: this.reloading,
+        reloadProgress: this.reloading
+          ? Math.min(1, this.reloadElapsed / this.reloadTotal)
+          : 0,
+        showReticle:
+          this.gameState === 'PLAYING' &&
+          this.playMode === 'RAID_EXPLORE' &&
+          this.raidOutcome === 'ACTIVE',
+        nearbyPrompt: this.activeDialogue ? null : this.explorePrompt,
+      });
+      return;
+    }
 
     const aimAngle = this.getAimAngle();
     const closestLoc = this.getClosestLocation();
@@ -1789,6 +2207,809 @@ export class IronLineEngine {
       this.hudSyncTimer = 0;
       this.emitHud();
     }
+  }
+
+  private updateExplorationSimulation(dt: number) {
+    this.time += dt;
+    this.shakeMag = Math.max(0, this.shakeMag - dt * 28);
+    this.recoil = Math.max(0, this.recoil - dt * 8);
+    this.muzzleFlash = Math.max(0, this.muzzleFlash - dt * 16);
+    this.playerHitFlash = Math.max(0, this.playerHitFlash - dt * 5);
+    this.playerInvuln = Math.max(0, this.playerInvuln - dt);
+    this.kragMuzzleFlash = Math.max(0, this.kragMuzzleFlash - dt * 16);
+
+    if (this.bannerTimer > 0) {
+      this.bannerTimer -= dt;
+      if (this.bannerTimer <= 0) {
+        this.bannerMessage = null;
+      }
+    }
+
+    // Update exploration particles & floating texts
+    for (let i = this.raidParticles.length - 1; i >= 0; i--) {
+      const p = this.raidParticles[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        this.raidParticles.splice(i, 1);
+        continue;
+      }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= Math.pow(0.18, dt);
+      p.vy *= Math.pow(0.18, dt);
+    }
+    for (let i = this.raidFloatingTexts.length - 1; i >= 0; i--) {
+      const ft = this.raidFloatingTexts[i];
+      ft.life -= dt;
+      ft.y -= 30 * dt;
+      if (ft.life <= 0) this.raidFloatingTexts.splice(i, 1);
+    }
+
+    const exploreZoom = 0.92;
+    const mouseWorldX =
+      (this.mouseScreenX - this.viewportW * 0.5) / exploreZoom + this.exploreCamX;
+    const mouseWorldY =
+      (this.mouseScreenY - this.viewportH * 0.5) / exploreZoom + this.exploreCamY;
+
+    // 2D WASD/Arrow player walking
+    let mx = 0;
+    let my = 0;
+    if (!this.activeDialogue && this.raidOutcome !== 'DEFEAT') {
+      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) my -= 1;
+      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) my += 1;
+      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) mx -= 1;
+      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) mx += 1;
+    }
+    const moving = mx !== 0 || my !== 0;
+    if (moving) {
+      const len = Math.hypot(mx, my);
+      const speed = this.playMode === 'TOWN_EXPLORE' ? 245 : 235;
+      this.playerX += (mx / len) * speed * dt;
+      this.playerY += (my / len) * speed * dt;
+      this.playerWalkPhase += dt * 11;
+    }
+
+    if (this.playMode === 'TOWN_EXPLORE' && this.townLayout) {
+      if (moving) {
+        this.playerAngle = Math.atan2(my, mx);
+      }
+      const pPos = { x: this.playerX, y: this.playerY };
+      resolveCircleWorldCollision(
+        pPos,
+        15,
+        this.townLayout.obstacles,
+        66,
+        this.townLayout.width - 66,
+        72,
+        this.townLayout.height - 40
+      );
+      this.playerX = pPos.x;
+      this.playerY = pPos.y;
+
+      // Smooth 2D camera clamped cleanly inside town bounds
+      const halfViewW = (this.viewportW * 0.5) / exploreZoom;
+      const halfViewH = (this.viewportH * 0.5) / exploreZoom;
+      const clampedCamX =
+        this.townLayout.width <= halfViewW * 2
+          ? this.townLayout.width * 0.5
+          : Math.max(
+              halfViewW,
+              Math.min(this.townLayout.width - halfViewW, this.playerX)
+            );
+      const clampedCamY =
+        this.townLayout.height <= halfViewH * 2
+          ? this.townLayout.height * 0.5
+          : Math.max(
+              halfViewH,
+              Math.min(this.townLayout.height - halfViewH, this.playerY)
+            );
+      this.exploreCamX += (clampedCamX - this.exploreCamX) * Math.min(1, dt * 7);
+      this.exploreCamY += (clampedCamY - this.exploreCamY) * Math.min(1, dt * 7);
+
+      // Auto-collect torn paper when walking directly over it, or show prompt
+      const paper = this.townLayout.paperItem;
+      const paperUncollected = !this.collectedPaperTowns.includes(paper.townId);
+      const paperDist = Math.hypot(this.playerX - paper.x, this.playerY - paper.y);
+      if (paperUncollected && paperDist < 34) {
+        this.collectTownPaper(paper.townId);
+      }
+
+      // Compute floating interaction prompt
+      let prompt: string | null = null;
+      if (paperUncollected && paperDist < 78) {
+        prompt = '[E] Pick Up Torn Paper Scrap';
+      } else {
+        for (const npc of this.townLayout.npcs) {
+          if (Math.hypot(this.playerX - npc.x, this.playerY - npc.y) < 90) {
+            prompt = `[E] Talk to ${npc.name}`;
+            break;
+          }
+        }
+        if (!prompt) {
+          const ex = this.townLayout.exitRect;
+          if (
+            this.playerX >= ex.x - 16 &&
+            this.playerX <= ex.x + ex.w + 16 &&
+            this.playerY >= ex.y - 16 &&
+            this.playerY <= ex.y + ex.h + 16
+          ) {
+            prompt = '[E] Board Your Train';
+          }
+        }
+      }
+      this.explorePrompt = prompt;
+    } else if (this.playMode === 'RAID_EXPLORE' && this.raidLayout) {
+      this.playerAngle = Math.atan2(
+        mouseWorldY - this.playerY,
+        mouseWorldX - this.playerX
+      );
+      const fl = this.raidLayout.floorRect;
+      const pPos = { x: this.playerX, y: this.playerY };
+      resolveCircleWorldCollision(
+        pPos,
+        15,
+        this.raidLayout.obstacles,
+        fl.x + 12,
+        fl.x + fl.w - 12,
+        fl.y + 12,
+        fl.y + fl.h + 72
+      );
+      this.playerX = pPos.x;
+      this.playerY = pPos.y;
+
+      const halfViewW = (this.viewportW * 0.5) / exploreZoom;
+      const halfViewH = (this.viewportH * 0.5) / exploreZoom;
+      const clampedCamX =
+        this.raidLayout.width <= halfViewW * 2
+          ? this.raidLayout.width * 0.5
+          : Math.max(
+              halfViewW,
+              Math.min(this.raidLayout.width - halfViewW, this.playerX)
+            );
+      const clampedCamY =
+        this.raidLayout.height <= halfViewH * 2
+          ? this.raidLayout.height * 0.5
+          : Math.max(
+              halfViewH,
+              Math.min(this.raidLayout.height - halfViewH, this.playerY)
+            );
+      this.exploreCamX += (clampedCamX - this.exploreCamX) * Math.min(1, dt * 7);
+      this.exploreCamY += (clampedCamY - this.exploreCamY) * Math.min(1, dt * 7);
+
+      if (this.raidOutcome === 'ACTIVE') {
+        this.updateRaidCombat(dt, this.raidLayout);
+      }
+
+      const ex = this.raidLayout.exitRect;
+      const onGate =
+        this.playerX >= ex.x - 12 &&
+        this.playerX <= ex.x + ex.w + 12 &&
+        this.playerY >= ex.y - 12 &&
+        this.playerY <= ex.y + ex.h + 12;
+      this.explorePrompt =
+        this.raidOutcome === 'VICTORY'
+          ? '[E] Return to Train with Loot'
+          : onGate
+            ? '[E] Retreat to Train'
+            : null;
+    }
+
+    this.hudSyncTimer += dt;
+    if (this.hudSyncTimer >= 0.055) {
+      this.hudSyncTimer = 0;
+      this.emitHud();
+    }
+  }
+
+  private updateRaidCombat(dt: number, raid: RaidLayout) {
+    // 1. Player weapon reload & fire in raid arena
+    this.fireCooldown = Math.max(0, this.fireCooldown - dt);
+    if (this.reloading) {
+      this.reloadElapsed += dt;
+      if (this.reloadElapsed >= this.reloadTotal) {
+        const wState = this.weapons[this.activeWeapon];
+        wState.ammo = getWeaponStats(
+          this.activeWeapon,
+          wState.level,
+          this.crew.ordnanceAboard
+        ).magSize;
+        this.reloading = false;
+        this.reloadElapsed = 0;
+        soundEngine.playReload();
+        this.emitHud();
+      }
+    } else if (this.mouseDown && this.fireCooldown <= 0) {
+      this.fireRaidPlayerWeapon();
+    }
+
+    // 2. Spawn raid zombies up to RAID_TARGET_ZOMBIES (30)
+    const maxConcurrent = 10;
+    if (this.raidSpawned < RAID_TARGET_ZOMBIES) {
+      this.raidSpawnTimer -= dt;
+      if (this.raidSpawnTimer <= 0 && this.raidZombies.length < maxConcurrent) {
+        this.raidSpawnTimer = 0.72 + Math.random() * 0.48;
+        this.spawnRaidZombie(raid);
+        this.raidSpawned += 1;
+      }
+    }
+
+    // 3. Krag Autonomous Invincible AI Bot Fighter (never takes damage!)
+    this.updateKragBot(dt, raid);
+
+    // 4. Update raid projectiles (hit walls, zombies, or player)
+    const fl = raid.floorRect;
+    for (let i = this.raidProjectiles.length - 1; i >= 0; i--) {
+      const p = this.raidProjectiles[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.life -= dt;
+
+      const outOfBounds =
+        p.x < fl.x ||
+        p.x > fl.x + fl.w ||
+        p.y < fl.y ||
+        p.y > fl.y + fl.h + 80;
+      const hitCover = pointHitsBulletObstacle(p.x, p.y, raid.obstacles);
+
+      if (p.life <= 0 || outOfBounds || hitCover) {
+        if (p.isExplosive && !p.fromEnemy) {
+          this.detonateRaidExplosion(p.x, p.y, p.explosiveRadius, p.damage, p.knockback);
+        }
+        this.raidProjectiles.splice(i, 1);
+        continue;
+      }
+
+      if (p.fromEnemy) {
+        // Enemy acid spit hurts ONLY the player (Krag is invincible!)
+        if (Math.hypot(p.x - this.playerX, p.y - this.playerY) <= 18 + p.radius) {
+          this.damagePlayerInRaid(p.damage);
+          this.raidProjectiles.splice(i, 1);
+        }
+        continue;
+      }
+
+      let consumed = false;
+      for (let zi = this.raidZombies.length - 1; zi >= 0; zi--) {
+        const z = this.raidZombies[zi];
+        if (p.hitIds.has(z.id)) continue;
+        const hitR = z.radius + p.radius + 3;
+        if (Math.hypot(p.x - z.x, p.y - z.y) <= hitR) {
+          p.hitIds.add(z.id);
+          if (p.isExplosive) {
+            this.detonateRaidExplosion(p.x, p.y, p.explosiveRadius, p.damage, p.knockback);
+            consumed = true;
+            break;
+          } else {
+            const ang = Math.atan2(p.vy, p.vx);
+            z.knockVx += Math.cos(ang) * p.knockback * (z.kind === 'brute' ? 0.4 : 1);
+            z.knockVy += Math.sin(ang) * p.knockback * (z.kind === 'brute' ? 0.4 : 1);
+            this.damageRaidZombie(z, p.damage, p.color);
+            p.pierceLeft -= 1;
+            if (p.pierceLeft <= 0) {
+              consumed = true;
+              break;
+            }
+          }
+        }
+      }
+      if (consumed) {
+        this.raidProjectiles.splice(i, 1);
+      }
+    }
+
+    // 5. Update raid zombies (chase player / occasionally lunge near Krag harmlessly)
+    for (let i = this.raidZombies.length - 1; i >= 0; i--) {
+      const z = this.raidZombies[i];
+      z.hitFlash = Math.max(0, z.hitFlash - dt * 6);
+      z.attackSwing = Math.max(0, z.attackSwing - dt * 4);
+      z.attackCooldown = Math.max(0, z.attackCooldown - dt);
+      z.spitCooldown = Math.max(0, z.spitCooldown - dt);
+
+      const distPlayer = Math.hypot(this.playerX - z.x, this.playerY - z.y);
+      const distKrag = Math.hypot(this.kragX - z.x, this.kragY - z.y);
+      // 70% focus on player so player must protect themselves; Krag draws aggro when very close
+      const chaseKrag = distKrag < 110 && distKrag < distPlayer * 0.7;
+      const tx = chaseKrag ? this.kragX : this.playerX;
+      const ty = chaseKrag ? this.kragY : this.playerY;
+      const dx = tx - z.x;
+      const dy = ty - z.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      z.angle = Math.atan2(dy, dx);
+
+      if (z.kind === 'spitter' && !chaseKrag && distPlayer < 320 && distPlayer > 140) {
+        z.vx *= 0.85;
+        z.vy *= 0.85;
+        if (z.spitCooldown <= 0) {
+          z.spitCooldown = 2.6;
+          const a = Math.atan2(this.playerY - z.y, this.playerX - z.x);
+          this.raidProjectiles.push({
+            x: z.x + Math.cos(a) * z.radius,
+            y: z.y + Math.sin(a) * z.radius,
+            vx: Math.cos(a) * 310,
+            vy: Math.sin(a) * 310,
+            fromEnemy: true,
+            color: '#A8F244',
+            radius: 5.5,
+            isExplosive: false,
+            isPiercing: false,
+            isFlak: false,
+            life: 1.4,
+            damage: z.damage,
+            pierceLeft: 1,
+            hitIds: new Set<number>(),
+            explosiveRadius: 0,
+            knockback: 0,
+          });
+        }
+      } else {
+        z.vx = (dx / dist) * z.speed;
+        z.vy = (dy / dist) * z.speed;
+        z.walkPhase += dt * (z.kind === 'runner' ? 13 : 8);
+      }
+
+      z.x += (z.vx + z.knockVx) * dt;
+      z.y += (z.vy + z.knockVy) * dt;
+      z.knockVx *= Math.pow(0.06, dt);
+      z.knockVy *= Math.pow(0.06, dt);
+
+      // Keep zombies separated slightly
+      for (let j = i - 1; j >= 0 && j > i - 8; j--) {
+        const o = this.raidZombies[j];
+        const sx = z.x - o.x;
+        const sy = z.y - o.y;
+        const minD = z.radius + o.radius;
+        const dSq = sx * sx + sy * sy;
+        if (dSq > 0.01 && dSq < minD * minD) {
+          const d = Math.sqrt(dSq);
+          const push = (minD - d) * 0.35;
+          z.x += (sx / d) * push;
+          z.y += (sy / d) * push;
+          o.x -= (sx / d) * push;
+          o.y -= (sy / d) * push;
+        }
+      }
+
+      resolveCircleWorldCollision(
+        z,
+        z.radius,
+        raid.obstacles,
+        fl.x + 8,
+        fl.x + fl.w - 8,
+        fl.y + 8,
+        fl.y + fl.h - 8
+      );
+
+      // Melee hit against Player (Krag is invincible, so swipes at Krag do 0 damage)
+      if (distPlayer <= z.radius + 17 && z.attackCooldown <= 0) {
+        z.attackCooldown = 0.95;
+        z.attackSwing = 1;
+        this.damagePlayerInRaid(z.damage);
+      } else if (distKrag <= z.radius + 18 && z.attackCooldown <= 0) {
+        z.attackCooldown = 1.05;
+        z.attackSwing = 1;
+        // Krag shrugs off hits cleanly with a spark & pushback
+        z.knockVx -= (dx / dist) * 140;
+        z.knockVy -= (dy / dist) * 140;
+      }
+    }
+
+    // 6. Pick up dropped Medkits & Coins
+    for (let i = this.raidMedkits.length - 1; i >= 0; i--) {
+      const mk = this.raidMedkits[i];
+      if (
+        this.playerHp < this.playerMaxHp &&
+        Math.hypot(this.playerX - mk.x, this.playerY - mk.y) < 32
+      ) {
+        this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 32);
+        this.raidMedkits.splice(i, 1);
+        soundEngine.playUpgrade();
+        this.raidFloatingTexts.push({
+          x: this.playerX,
+          y: this.playerY - 28,
+          text: '+32 HP MEDKIT',
+          color: '#6BE694',
+          life: 1.1,
+          maxLife: 1.1,
+          scale: 1.05,
+        });
+      }
+    }
+    for (let i = this.raidCoins.length - 1; i >= 0; i--) {
+      const c = this.raidCoins[i];
+      const d = Math.hypot(this.playerX - c.x, this.playerY - c.y);
+      if (d < 150) {
+        c.x += ((this.playerX - c.x) / (d || 1)) * 280 * dt;
+        c.y += ((this.playerY - c.y) / (d || 1)) * 280 * dt;
+      }
+      if (d < 24) {
+        this.coins += c.value;
+        this.score += c.value * 5;
+        soundEngine.playCoinPickup();
+        this.raidCoins.splice(i, 1);
+      }
+    }
+
+    // 7. Victory check: 30 zombies eliminated!
+    if (this.raidKills >= RAID_TARGET_ZOMBIES && this.raidOutcome === 'ACTIVE') {
+      this.completeWarehouseRaidVictory(raid);
+    }
+  }
+
+  private fireRaidPlayerWeapon() {
+    const id = this.activeWeapon;
+    const wState = this.weapons[id];
+    const stats = getWeaponStats(id, wState.level, this.crew.ordnanceAboard);
+    if (wState.ammo <= 0) {
+      this.startReload();
+      return;
+    }
+
+    wState.ammo -= 1;
+    this.fireCooldown = stats.fireIntervalMs / 1000;
+    this.recoil = Math.min(1.2, this.recoil + (id === 'shotgun' || id === 'launcher' ? 0.9 : 0.42));
+    this.muzzleFlash = 1;
+
+    const aim = this.playerAngle;
+    const startX = this.playerX + Math.cos(aim) * 24;
+    const startY = this.playerY + Math.sin(aim) * 24;
+
+    for (let i = 0; i < stats.pellets; i++) {
+      const a = aim + (Math.random() - 0.5) * stats.spreadRad;
+      this.raidProjectiles.push({
+        x: startX,
+        y: startY,
+        vx: Math.cos(a) * stats.projectileSpeed,
+        vy: Math.sin(a) * stats.projectileSpeed,
+        fromEnemy: false,
+        color: stats.color,
+        radius: id === 'launcher' ? 6 : id === 'shotgun' ? 2.6 : 3.2,
+        isExplosive: stats.explosiveRadius > 0,
+        isPiercing: stats.pierce > 1,
+        isFlak: false,
+        life: id === 'shotgun' ? 0.55 : 1.1,
+        damage: stats.damage,
+        pierceLeft: stats.pierce,
+        hitIds: new Set<number>(),
+        explosiveRadius: stats.explosiveRadius,
+        knockback: stats.knockback,
+      });
+    }
+
+    soundEngine.playWeaponFire(id);
+    if (id === 'shotgun' || id === 'launcher' || id === 'rifle') {
+      this.shakeMag = Math.max(this.shakeMag, id === 'launcher' ? 5 : 2.6);
+    }
+    if (wState.ammo <= 0) {
+      this.startReload();
+    }
+  }
+
+  private updateKragBot(dt: number, raid: RaidLayout) {
+    this.kragFireCooldown = Math.max(0, this.kragFireCooldown - dt);
+
+    // Find closest zombie to Krag (prioritizing zombies threatening the player!)
+    let target: ZombieEntity | null = null;
+    let bestScore = Infinity;
+    for (const z of this.raidZombies) {
+      const dKrag = Math.hypot(z.x - this.kragX, z.y - this.kragY);
+      const dPlayer = Math.hypot(z.x - this.playerX, z.y - this.playerY);
+      const score = dKrag * 0.55 + dPlayer * 0.45;
+      if (dKrag <= 520 && score < bestScore) {
+        bestScore = score;
+        target = z;
+      }
+    }
+
+    // Krag movement AI: guard player at comfortable flank distance & maneuver around cover
+    const toPlayerX = this.playerX - this.kragX;
+    const toPlayerY = this.playerY - this.kragY;
+    const distToPlayer = Math.hypot(toPlayerX, toPlayerY) || 1;
+    let moveX = 0;
+    let moveY = 0;
+
+    if (distToPlayer > 155) {
+      moveX = toPlayerX / distToPlayer;
+      moveY = toPlayerY / distToPlayer;
+    } else if (distToPlayer < 68) {
+      moveX = -toPlayerX / distToPlayer;
+      moveY = -toPlayerY / distToPlayer;
+    } else if (target) {
+      const toZX = target.x - this.kragX;
+      const toZY = target.y - this.kragY;
+      const dZ = Math.hypot(toZX, toZY) || 1;
+      if (dZ > 185) {
+        moveX = toZX / dZ;
+        moveY = toZY / dZ;
+      } else {
+        // Tactical sideways strafe
+        moveX = -toZY / dZ;
+        moveY = toZX / dZ;
+      }
+    }
+
+    const kragSpeed = 205;
+    if (Math.abs(moveX) > 0.05 || Math.abs(moveY) > 0.05) {
+      const mLen = Math.hypot(moveX, moveY) || 1;
+      this.kragX += (moveX / mLen) * kragSpeed * dt;
+      this.kragY += (moveY / mLen) * kragSpeed * dt;
+      this.kragWalkPhase += dt * 10;
+    }
+
+    const fl = raid.floorRect;
+    const kPos = { x: this.kragX, y: this.kragY };
+    resolveCircleWorldCollision(
+      kPos,
+      16,
+      raid.obstacles,
+      fl.x + 14,
+      fl.x + fl.w - 14,
+      fl.y + 14,
+      fl.y + fl.h - 14
+    );
+    this.kragX = kPos.x;
+    this.kragY = kPos.y;
+
+    // Krag shoots his heavy 4-pellet trench scattergun automatically!
+    if (target) {
+      const desired = Math.atan2(target.y - this.kragY, target.x - this.kragX);
+      this.kragAngle = lerpAngle(this.kragAngle, desired, dt * 11);
+      if (this.kragFireCooldown <= 0 && Math.abs(angleDiff(this.kragAngle, desired)) < 0.35) {
+        this.kragFireCooldown = 0.85;
+        this.kragMuzzleFlash = 1;
+        const startX = this.kragX + Math.cos(this.kragAngle) * 24;
+        const startY = this.kragY + Math.sin(this.kragAngle) * 24;
+        for (let p = 0; p < 4; p++) {
+          const a = this.kragAngle + (Math.random() - 0.5) * 0.22;
+          this.raidProjectiles.push({
+            x: startX,
+            y: startY,
+            vx: Math.cos(a) * 820,
+            vy: Math.sin(a) * 820,
+            fromEnemy: false,
+            color: '#F5BE49',
+            radius: 2.8,
+            isExplosive: false,
+            isPiercing: false,
+            isFlak: false,
+            life: 0.52,
+            damage: 24,
+            pierceLeft: 1,
+            hitIds: new Set<number>(),
+            explosiveRadius: 0,
+            knockback: 145,
+          });
+        }
+        soundEngine.playTurretShot(false);
+      }
+    } else if (Math.abs(moveX) > 0.05 || Math.abs(moveY) > 0.05) {
+      this.kragAngle = lerpAngle(this.kragAngle, Math.atan2(moveY, moveX), dt * 8);
+    }
+  }
+
+  private spawnRaidZombie(raid: RaidLayout) {
+    const door =
+      raid.spawnDoors[Math.floor(Math.random() * raid.spawnDoors.length)];
+    const r = Math.random();
+    let kind: ZombieKind = 'shambler';
+    if (raid.tier >= 2 && r < 0.14) kind = 'brute';
+    else if (raid.tier >= 2 && r < 0.26) kind = 'spitter';
+    else if (r < 0.52) kind = 'runner';
+
+    const tierScale = 1 + (raid.tier - 1) * 0.22;
+    let radius = 14;
+    let hp = Math.round(42 * tierScale);
+    let speed = 82 + Math.random() * 18;
+    let damage = 11 + raid.tier * 2;
+    let coinValue = 4;
+
+    if (kind === 'runner') {
+      radius = 12;
+      hp = Math.round(30 * tierScale);
+      speed = 132 + Math.random() * 20;
+      damage = 9 + raid.tier * 2;
+      coinValue = 5;
+    } else if (kind === 'spitter') {
+      radius = 15;
+      hp = Math.round(46 * tierScale);
+      speed = 76;
+      damage = 12 + raid.tier * 2;
+      coinValue = 7;
+    } else if (kind === 'brute') {
+      radius = 21;
+      hp = Math.round(145 * tierScale);
+      speed = 58;
+      damage = 18 + raid.tier * 3;
+      coinValue = 14;
+    }
+
+    this.raidZombies.push({
+      id: this.nextEntityId++,
+      kind,
+      x: door.x + (Math.random() - 0.5) * 18,
+      y: door.y + (Math.random() - 0.5) * 18,
+      radius,
+      angle: Math.atan2(this.playerY - door.y, this.playerX - door.x),
+      hp,
+      maxHp: hp,
+      walkPhase: Math.random() * Math.PI * 2,
+      hitFlash: 0,
+      attackSwing: 0,
+      vx: 0,
+      vy: 0,
+      speed,
+      damage,
+      coinValue,
+      attackCooldown: 0.4,
+      spitCooldown: 1.8,
+      knockVx: 0,
+      knockVy: 0,
+    });
+  }
+
+  private damageRaidZombie(z: ZombieEntity, amount: number, hitColor: string) {
+    z.hp -= amount;
+    z.hitFlash = 1;
+    for (let k = 0; k < 4; k++) {
+      const a = Math.random() * Math.PI * 2;
+      this.raidParticles.push({
+        x: z.x,
+        y: z.y,
+        vx: Math.cos(a) * (40 + Math.random() * 80),
+        vy: Math.sin(a) * (40 + Math.random() * 80),
+        size: 3.2,
+        endSize: 0.8,
+        color: k === 0 ? hitColor : '#5D8C46',
+        alpha: 0.9,
+        life: 0.25,
+        maxLife: 0.25,
+        kind: 'blood',
+        rot: 0,
+        vrot: 0,
+      });
+    }
+
+    if (z.hp <= 0) {
+      const idx = this.raidZombies.indexOf(z);
+      if (idx !== -1) this.raidZombies.splice(idx, 1);
+      this.raidKills += 1;
+      this.kills += 1;
+      this.score += 35;
+
+      this.raidDecals.push({
+        x: z.x,
+        y: z.y,
+        radius: z.radius * 0.9,
+        kind: 'ichor',
+        alpha: 0.55,
+        seed: Math.random(),
+      });
+      if (this.raidDecals.length > 48) this.raidDecals.shift();
+
+      this.raidCoins.push({
+        x: z.x,
+        y: z.y,
+        value: z.coinValue,
+        bobPhase: Math.random() * Math.PI * 2,
+        age: 0,
+      });
+
+      // 18% chance to drop a personal Medkit during raid combat
+      if (Math.random() < 0.18 && this.raidMedkits.length < 4) {
+        this.raidMedkits.push({
+          id: this.nextEntityId++,
+          x: z.x + (Math.random() - 0.5) * 16,
+          y: z.y + (Math.random() - 0.5) * 16,
+          bob: Math.random() * Math.PI * 2,
+        });
+      }
+      if (z.kind === 'brute') {
+        soundEngine.playRamCrush();
+      }
+    }
+  }
+
+  private detonateRaidExplosion(
+    x: number,
+    y: number,
+    radius: number,
+    damage: number,
+    knockback: number
+  ) {
+    soundEngine.playExplosion();
+    this.shakeMag = Math.max(this.shakeMag, 7);
+    this.raidParticles.push({
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      size: 12,
+      endSize: radius,
+      color: '#FF9A3C',
+      alpha: 0.9,
+      life: 0.32,
+      maxLife: 0.32,
+      kind: 'ring',
+      rot: 0,
+      vrot: 0,
+    });
+    for (let zi = this.raidZombies.length - 1; zi >= 0; zi--) {
+      const z = this.raidZombies[zi];
+      const d = Math.hypot(z.x - x, z.y - y);
+      if (d <= radius + z.radius) {
+        const ang = Math.atan2(z.y - y, z.x - x);
+        z.knockVx += Math.cos(ang) * knockback;
+        z.knockVy += Math.sin(ang) * knockback;
+        this.damageRaidZombie(z, damage, '#FF9A3C');
+      }
+    }
+  }
+
+  private damagePlayerInRaid(amount: number) {
+    if (this.playerInvuln > 0 || this.raidOutcome !== 'ACTIVE') return;
+    this.playerHp = Math.max(0, this.playerHp - amount);
+    this.playerHitFlash = 1;
+    this.playerInvuln = 0.45;
+    this.shakeMag = Math.max(this.shakeMag, 6);
+    soundEngine.playHullHit();
+
+    if (this.playerHp <= 0) {
+      this.raidOutcome = 'DEFEAT';
+      this.mouseDown = false;
+      this.showBanner(
+        'You were overwhelmed! Krag cleared an escape route back to your train.',
+        4.5
+      );
+      this.emitHud();
+    }
+  }
+
+  private completeWarehouseRaidVictory(raid: RaidLayout) {
+    const loc = LOCATIONS[raid.locationId];
+    const minLoot = loc.warehouseLootMin ?? 220;
+    const maxLoot = loc.warehouseLootMax ?? 290;
+    const waveScaleBonus = Math.max(0, this.wave - 1) * 24;
+    const haul =
+      Math.round(minLoot + Math.random() * (maxLoot - minLoot)) +
+      waveScaleBonus +
+      60;
+
+    this.raidOutcome = 'VICTORY';
+    this.raidCoinsReward = haul;
+    this.raidZombies = [];
+    this.raidProjectiles = [];
+    this.coins += haul;
+    this.score += haul * 5;
+    this.saveHighScore();
+
+    const status = this.warehouses[loc.id];
+    status.raidedAtWave = this.wave;
+    status.raidsCompleted += 1;
+
+    for (const id of WEAPON_ORDER) {
+      if (this.weapons[id].unlocked) {
+        this.weapons[id].ammo = getWeaponStats(
+          id,
+          this.weapons[id].level,
+          this.crew.ordnanceAboard
+        ).magSize;
+      }
+    }
+    this.reloading = false;
+
+    this.lastRaidSummary = {
+      locationName: loc.name,
+      coins: haul,
+      ammoRefilled: true,
+    };
+
+    soundEngine.playUpgrade();
+    soundEngine.playCoinPickup();
+    this.showBanner(
+      `RAID VICTORY! Cleared ${RAID_TARGET_ZOMBIES} Zombies with Krag — Stashed +${haul} Coins!`,
+      5.2
+    );
+    this.autosave(`Autosave · Raided ${loc.name}`);
+    this.emitHud();
   }
 
   private updateTrainMovement(dt: number) {
@@ -2433,8 +3654,8 @@ export class IronLineEngine {
       const hint = nearby
         ? `Press E at ${nearby.name}`
         : !this.crew.survivorAboard
-          ? 'Drive Forward (D) to Ashford Signal Box (360m) for Eli'
-          : `Day ${this.day} dawned · Haul cargo between towns (800–1,000 Coins) or visit Grand Trainyard`;
+          ? 'Drive Forward (D) to Ashford Signal Box (720m) for Eli'
+          : `Day ${this.day} dawned · Explore towns for Notes, haul cargo (800–1,000 Coins), or raid with Krag`;
       this.showBanner(`Wave ${this.wave} Cleared! +${bonus} Coins · ${hint}`, 4.8);
       this.emitHud();
       return;
@@ -3195,13 +4416,13 @@ export class IronLineEngine {
       const hasDropoff = this.activeCargo.some(
         (c) => c.destinationId === loc.id
       );
-      return hasDropoff ? 'Deliver Freight (E)' : 'Town Freight Exchange (E)';
+      return hasDropoff ? 'Deliver Freight / Explore Town (E)' : 'Explore Town & Freight (E)';
     }
     if (loc.kind === 'warehouse') {
       const stocked = isWarehouseStocked(loc.id, this.warehouses, this.wave);
       if (!stocked) return 'Warehouse Raided (E)';
       if (!this.crew.pillagerAboard) return 'Inspect Warehouse (E)';
-      return 'Raid Warehouse (E)';
+      return 'Raid Warehouse with Krag (E)';
     }
     if (loc.npcId === 'survivor') {
       return this.crew.survivorAboard ? 'Talk to Survivor (E)' : 'Meet Survivor (E)';
@@ -3320,6 +4541,23 @@ export class IronLineEngine {
       repairCost: this.getRepairCost(),
       bannerMessage: this.bannerMessage,
       highScore: this.highScore,
+      playMode: this.playMode,
+      exploreLocationId: this.exploreLocationId,
+      exploreLocationName: this.exploreLocationId
+        ? LOCATIONS[this.exploreLocationId].name
+        : null,
+      explorePrompt: this.explorePrompt,
+      activeDialogue: this.activeDialogue ? { ...this.activeDialogue } : null,
+      playerHp: Math.ceil(this.playerHp),
+      playerMaxHp: this.playerMaxHp,
+      raidKills: this.raidKills,
+      raidTargetKills: RAID_TARGET_ZOMBIES,
+      raidOutcome: this.raidOutcome,
+      raidCoinsReward: this.raidCoinsReward,
+      collectedPaperTowns: [...this.collectedPaperTowns],
+      paperComplete: TRADING_TOWN_IDS.every((id) =>
+        this.collectedPaperTowns.includes(id)
+      ),
     };
   }
 

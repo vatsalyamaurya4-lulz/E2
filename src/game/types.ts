@@ -5,7 +5,10 @@ export type GameState =
   | 'WORKSHOP'
   | 'MAP'
   | 'INTERACT'
+  | 'NOTES'
   | 'GAME_OVER';
+
+export type PlayMode = 'TRAIN' | 'TOWN_EXPLORE' | 'RAID_EXPLORE';
 
 export type WeaponId = 'pistol' | 'shotgun' | 'smg' | 'rifle' | 'launcher';
 
@@ -97,7 +100,7 @@ export interface MapLocationDefinition {
   name: string;
   subtitle: string;
   kind: LocationKind;
-  distanceMeters: number; // position along 0..7200m continuous closed loop
+  distanceMeters: number; // position along 0..14400m continuous closed loop
   worldX: number; // distanceMeters * PIXELS_PER_METER
   mapX: number; // SVG chart X coordinate along organic continuous loop
   mapY: number; // SVG chart Y coordinate along organic continuous loop
@@ -108,6 +111,7 @@ export interface MapLocationDefinition {
   npcName?: string;
   npcRole?: string;
   townSpecialtyGoods?: [string, string];
+  paperFragment?: string; // 1 piece of paper per trading town
   warehouseTier?: 1 | 2 | 3;
   warehouseLootMin?: number;
   warehouseLootMax?: number;
@@ -188,6 +192,14 @@ export interface TrainUpgradesState {
 
 export type WavePhase = 'COMBAT' | 'COOLDOWN';
 
+export interface ActiveDialogue {
+  npcName: string;
+  npcRole: string;
+  text: string;
+  actionKind?: 'open_freight' | 'heal_player' | 'none';
+  actionLabel?: string;
+}
+
 export interface SaveGameData {
   version: number;
   savedAt: string;
@@ -226,6 +238,7 @@ export interface SaveGameData {
   nextContractSeq: number;
   deliveriesCompleted: number;
   steamCharge: number;
+  collectedPaperTowns?: LocationId[];
 }
 
 export interface SaveSlotSummary {
@@ -242,6 +255,19 @@ export interface SaveSlotSummary {
 }
 
 export interface HudSnapshot {
+  playMode: PlayMode;
+  exploreLocationId: LocationId | null;
+  exploreLocationName: string | null;
+  explorePrompt: string | null;
+  activeDialogue: ActiveDialogue | null;
+  playerHp: number;
+  playerMaxHp: number;
+  raidKills: number;
+  raidTargetKills: number;
+  raidOutcome: 'ACTIVE' | 'VICTORY' | 'DEFEAT' | null;
+  raidCoinsReward: number;
+  collectedPaperTowns: LocationId[];
+  paperComplete: boolean;
   hp: number;
   maxHp: number;
   coins: number;
@@ -250,7 +276,7 @@ export interface HudSnapshot {
   day: number;
   dayProgress: number; // 0..1 progress to next dawn
   distanceMeters: number; // total odometer distance driven
-  trainPositionMeters: number; // live continuous loop position 0..7199m
+  trainPositionMeters: number; // live continuous loop position 0..14399m
   wave: number;
   wavePhase: WavePhase;
   waveTotalZombies: number;

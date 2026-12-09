@@ -19,6 +19,7 @@ import { TitleScreen } from './components/TitleScreen';
 import { WorkshopModal } from './components/WorkshopModal';
 import { WorldMapModal } from './components/WorldMapModal';
 import { LocationInteractModal } from './components/LocationInteractModal';
+import { NotesModal } from './components/NotesModal';
 import { soundEngine } from './game/audio';
 import type { IronLineEngine } from './game/engine';
 import {
@@ -448,12 +449,42 @@ function IronLineGame({
     engineRef.current?.useMechanicSteamTune();
   }, []);
 
+  const handleOpenNotes = useCallback(() => {
+    engineRef.current?.openNotes();
+  }, []);
+
+  const handleCloseNotes = useCallback(() => {
+    engineRef.current?.closeNotes();
+  }, []);
+
+  const handleEnterTown = useCallback(() => {
+    engineRef.current?.enterTownExploration();
+  }, []);
+
+  const handleExitExploration = useCallback(() => {
+    engineRef.current?.exitExploration();
+    setSaveSlots(listSaveSlots());
+  }, []);
+
+  const handleCloseDialogue = useCallback(() => {
+    engineRef.current?.closeDialogue();
+  }, []);
+
+  const handleTriggerDialogueAction = useCallback(() => {
+    engineRef.current?.triggerDialogueAction();
+  }, []);
+
+  const hideCursor =
+    gameState === 'PLAYING' &&
+    (hud.playMode === 'TRAIN' ||
+      (hud.playMode === 'RAID_EXPLORE' && hud.raidOutcome === 'ACTIVE'));
+
   return (
-    <main className="relative h-screen w-screen overflow-hidden bg-[#161514]">
+    <main className="relative h-screen w-screen overflow-hidden bg-[#2E4B2B]">
       <canvas
         ref={canvasRef}
         className={`block h-full w-full ${
-          gameState === 'PLAYING' ? 'cursor-none' : 'cursor-default'
+          hideCursor ? 'cursor-none' : 'cursor-default'
         }`}
       />
 
@@ -477,11 +508,15 @@ function IronLineGame({
           onToggleMute={handleToggleMute}
           onOpenWorkshop={handleOpenWorkshop}
           onOpenMap={handleOpenMap}
+          onOpenNotes={handleOpenNotes}
           onOpenInteract={handleOpenInteract}
           onTogglePause={handleTogglePause}
           onSelectWeapon={handleSelectWeapon}
           onTriggerSteam={handleTriggerSteam}
           onSkipCooldown={handleSkipCooldown}
+          onExitExploration={handleExitExploration}
+          onCloseDialogue={handleCloseDialogue}
+          onTriggerDialogueAction={handleTriggerDialogueAction}
         />
       )}
 
@@ -502,6 +537,14 @@ function IronLineGame({
           onClose={handleCloseWorkshop}
           onSetWaypoint={handleSetWaypoint}
           onInteractHere={handleOpenInteract}
+        />
+      )}
+
+      {gameState === 'NOTES' && (
+        <NotesModal
+          hud={hud}
+          onClose={handleCloseNotes}
+          onOpenMap={handleOpenMap}
         />
       )}
 
@@ -526,6 +569,7 @@ function IronLineGame({
           onMechanicSteamTune={handleMechanicSteamTune}
           onOpenMap={handleOpenMap}
           onOpenWorkshop={handleOpenWorkshop}
+          onEnterTown={handleEnterTown}
         />
       )}
 
@@ -537,6 +581,7 @@ function IronLineGame({
           onSaveSlot={handleSaveSlot}
           onReturnToTitle={handleReturnToTitle}
           onRestart={handleStart}
+          onExitExploration={handleExitExploration}
         />
       )}
 

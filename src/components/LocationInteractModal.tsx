@@ -12,6 +12,7 @@ import type { HudSnapshot, LocomotiveId } from '../game/types';
 import {
   CheckIcon,
   CloseIcon,
+  FileTextIcon,
   FlameIcon,
   HomeIcon,
   LockIcon,
@@ -45,6 +46,7 @@ interface LocationInteractModalProps {
   onMechanicSteamTune: () => void;
   onOpenMap: () => void;
   onOpenWorkshop: () => void;
+  onEnterTown: () => void;
 }
 
 export function LocationInteractModal({
@@ -67,6 +69,7 @@ export function LocationInteractModal({
   onMechanicSteamTune,
   onOpenMap,
   onOpenWorkshop,
+  onEnterTown,
 }: LocationInteractModalProps) {
   if (!hud.nearbyLocationId) return null;
 
@@ -171,7 +174,7 @@ export function LocationInteractModal({
                   </span>
                 </div>
                 <p className="mt-2.5 text-sm leading-relaxed text-[#E5DFD5]">
-                  {`"Got freight coin burning a hole in your firebox? My turntable holds the finest late-game iron left in the wasteland. All installed upgrades transfer straight over when you switch locomotives—and heavier classes unlock Level 5 dreadnought tiers."`}
+                  {`"Got freight coin burning a hole in your firebox? My turntable holds the finest late-game iron left along the valley line. All installed upgrades transfer straight over when you switch locomotives—and heavier classes unlock Level 5 dreadnought tiers."`}
                 </p>
               </div>
 
@@ -444,6 +447,43 @@ export function LocationInteractModal({
           {/* ==================== 6 REGULAR TRADING TOWNS ==================== */}
           {isTown && (
             <>
+              {/* Walkable Town Exploration Banner */}
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-md border border-[#6BE694]/40 bg-[#1B271E] p-4">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#6BE694]">
+                    <FileTextIcon className="h-4 w-4 shrink-0" />
+                    <span>Explore {loc.name} On Foot</span>
+                    <span aria-hidden="true" className="text-[#597761]">
+                      ·
+                    </span>
+                    <span
+                      className={
+                        hud.collectedPaperTowns.includes(loc.id)
+                          ? 'text-[#6BE694]'
+                          : 'text-[#F5BE49]'
+                      }
+                    >
+                      {hud.collectedPaperTowns.includes(loc.id)
+                        ? `Torn Paper Collected ("${loc.paperFragment}")`
+                        : '1 Torn Paper Hidden in Town'}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-[#CDE2D2]">
+                    Step off your locomotive to walk through town, talk to local
+                    NPCs, visit the village healer, and search the streets for
+                    this town&apos;s piece of paper.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onEnterTown}
+                  className="inline-flex items-center gap-2 rounded-md bg-[#6BE694] px-4 py-2.5 text-xs font-bold text-[#101C14] transition-colors hover:bg-[#82F0A6] whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <UserIcon className="h-4 w-4" />
+                  <span>Walk Into Town</span>
+                </button>
+              </div>
+
               <div className="rounded-md border border-[#F2EDE4]/10 bg-[#201E1C] p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2 font-semibold text-[#F5BE49]">
@@ -459,7 +499,7 @@ export function LocationInteractModal({
                 <p className="mt-2.5 text-sm leading-relaxed text-[#E5DFD5]">
                   {matchingDeliveries.length > 0
                     ? `"Right on schedule! Uncouple those freight wagons onto our siding and I'll count out your brass payment immediately."`
-                    : `"We pay 800 to 1,000 brass coins per completed run to our sister towns along the loop. Couple a freight car behind your engine and steam out to cash in."`}
+                    : `"We pay 800 to 1,000 brass coins per completed run to our sister towns along the valley loop. Couple a freight car behind your engine and steam out to cash in."`}
                 </p>
               </div>
 
@@ -638,8 +678,8 @@ export function LocationInteractModal({
                 </div>
                 <p className="mt-3 text-sm leading-relaxed text-[#E5DFD5]">
                   {hud.crew.survivorAboard
-                    ? `"All 7,200 meters of the continuous trunk loop are charted—5 river bridges, 6 trading towns, HopeTown at 3,740 meters, the Grand Iron Trainyard at 4,960 meters, and ${stockedWarehouses.length} stocked warehouses. Press M anytime to pin a waypoint."`
-                    : `"A working steam engine! This whole wasteland connects on a 7,200-meter continuous railway loop with zero dead ends—six trading towns, five river bridges, HopeTown, and the Grand Iron Trainyard. Pull me aboard your cab and I'll unlock the live Route Map (M)."`}
+                    ? `"All 14,400 meters of the continuous countryside trunk loop are charted—5 river bridges, 6 full trading towns, HopeTown at 7,480 meters, the Grand Iron Trainyard at 9,920 meters, and ${stockedWarehouses.length} stocked warehouses. Press M anytime to pin a waypoint."`
+                    : `"A working steam engine! This whole green valley connects on a 14,400-meter continuous railway loop with zero dead ends—six trading towns, five river bridges, HopeTown, and the Grand Iron Trainyard. Pull me aboard your cab and I'll unlock the live Route Map (M)."`}
                 </p>
               </div>
 
@@ -667,7 +707,7 @@ export function LocationInteractModal({
             </>
           )}
 
-          {/* ==================== PILLAGER (RUSTBELT 1,540 m) ==================== */}
+          {/* ==================== PILLAGER (RUSTBELT 3,080 m) ==================== */}
           {loc.npcId === 'pillager' && (
             <>
               <div className="rounded-md border border-[#F2EDE4]/10 bg-[#201E1C] p-5">
@@ -675,16 +715,16 @@ export function LocationInteractModal({
                   <UserIcon className="h-4 w-4" />
                   <span>
                     {hud.crew.pillagerAboard
-                      ? 'Krag Rusk · Riding on Footplate'
-                      : 'Krag Rusk · Wasteland Pillager'}
+                      ? 'Krag Rusk · Riding on Footplate (Invincible Raid Fighter)'
+                      : 'Krag Rusk · Warehouse Pillager'}
                   </span>
                 </div>
                 <p className="mt-3 text-sm leading-relaxed text-[#E5DFD5]">
                   {hud.crew.pillagerAboard
                     ? stockedWarehouses.length > 0
-                      ? `"Got my crowbar and breach charges ready. There ${stockedWarehouses.length === 1 ? 'is' : 'are'} ${stockedWarehouses.length} stocked warehouse${stockedWarehouses.length === 1 ? '' : 's'} along the line—pull up during intermission and we'll clean 'em out."`
+                      ? `"Got my scattergun and breach charges ready. There ${stockedWarehouses.length === 1 ? 'is' : 'are'} ${stockedWarehouses.length} stocked warehouse${stockedWarehouses.length === 1 ? '' : 's'} along the line—we'll go in on foot together, clear 30 infected, and haul out the vault coin. I can't go down, just watch your own back!"`
                       : `"We emptied every warehouse vault along the line for now. Survive a couple more waves or haul town freight cars while they restock."`
-                    : `"Need extra coin between freight runs? Take me aboard your footplate and I'll pry open all four padlocked supply warehouses—Ironworks (1,180m), Old Foundry (3,360m), Cinder Ridge (4,620m), and Blackwater Vault (6,060m)."`}
+                    : `"Need extra coin between freight runs? Take me aboard and I'll kick down all four supply warehouses—Ironworks (2,360m), Old Foundry (6,720m), Hillcrest Yard (9,240m), and Silver Rapids Vault (12,120m)—and fight right beside you inside."`}
                 </p>
               </div>
 
@@ -803,8 +843,8 @@ export function LocationInteractModal({
                 </div>
                 <p className="mt-3 text-sm leading-relaxed text-[#E5DFD5]">
                   {hud.crew.ordnanceAboard
-                    ? `"My rapid-loader racks are bolted straight to your cab hatch. Pull into the bunker once per wave and I'll top off every single weapon magazine and boost your boiler pressure."`
-                    : `"Running freight past Saltflats and Blackwater Rapids gets ugly fast. Bring me aboard and I'll hand-load hot cartridges—permanent +15% weapon damage and 25% faster reloads across every gun you carry."`}
+                    ? `"My rapid-loader racks are bolted straight to your cab hatch. Pull into the watchpost once per wave and I'll top off every single weapon magazine and boost your boiler pressure."`
+                    : `"Running freight past Sunmeadow and Silver Rapids gets fierce fast. Bring me aboard and I'll hand-load hot cartridges—permanent +15% weapon damage and 25% faster reloads across every gun you carry."`}
                 </p>
               </div>
 
@@ -840,7 +880,7 @@ export function LocationInteractModal({
             </>
           )}
 
-          {/* ==================== FIELD MEDIC (ST. JUDE CLINIC 6,820 m) ==================== */}
+          {/* ==================== FIELD MEDIC (ST. JUDE CLINIC 13,640 m) ==================== */}
           {loc.npcId === 'medic' && (
             <>
               <div className="rounded-md border border-[#F2EDE4]/10 bg-[#201E1C] p-5">
@@ -849,13 +889,13 @@ export function LocationInteractModal({
                   <span>
                     {hud.crew.medicAboard
                       ? 'Dr. Mara Lind · Riding in Cab (+4 HP / 4s)'
-                      : 'Dr. Mara Lind · Wasteland Field Medic'}
+                      : 'Dr. Mara Lind · Country Field Medic'}
                   </span>
                 </div>
                 <p className="mt-3 text-sm leading-relaxed text-[#E5DFD5]">
                   {hud.crew.medicAboard
                     ? `"I'm keeping weld patches and steam sealants handy in the cab while we roll. Stop by St. Jude Clinic once a day whenever you need a heavy +60 Hull emergency patch."`
-                    : `"Long hauls across the wasteland chew through boiler steel. Take me aboard and I'll patch leaks on the move (+4 Hull HP every 4 seconds) and keep my clinic open for a free +60 HP emergency patch every day."`}
+                    : `"Long hauls across the valley still take a toll on boiler steel. Take me aboard and I'll patch leaks on the move (+4 Hull HP every 4 seconds) and keep my clinic open for a free +60 HP emergency patch every day."`}
                 </p>
               </div>
 
@@ -933,10 +973,21 @@ export function LocationInteractModal({
                       <LockIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#E89020]" />
                       <span>
                         The steel shutters are reinforced and padlocked. Drive
-                        forward to <strong>Rustbelt Switchyard (1,540 m)</strong>{' '}
-                        and recruit the <strong>Pillager</strong> during an
-                        intermission to breach warehouses.
+                        forward to <strong>Rustbelt Switchyard (3,080 m)</strong>{' '}
+                        and recruit <strong>Krag (Pillager)</strong> during an
+                        intermission to launch warehouse raids.
                       </span>
+                    </div>
+                  )}
+
+                  {hud.crew.pillagerAboard && currentStocked && (
+                    <div className="mt-4 rounded-md border border-[#6BE694]/30 bg-[#1B241E] p-3 text-xs leading-relaxed text-[#D2E8D8]">
+                      <strong className="text-[#6BE694]">On-Foot Raid Mode:</strong>{' '}
+                      Step inside the warehouse compound with{' '}
+                      <strong>Krag</strong> fighting beside you as an{' '}
+                      <strong>invincible AI ally</strong>. Protect yourself,
+                      grab medkits if hurt, and eliminate{' '}
+                      <strong>30 zombies</strong> to win the vault loot.
                     </div>
                   )}
 
@@ -962,7 +1013,7 @@ export function LocationInteractModal({
                     className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-[#E89020] px-5 py-3 text-sm font-semibold text-[#161412] transition-colors hover:bg-[#F3A033] whitespace-nowrap cursor-pointer"
                   >
                     <PackageIcon className="h-4 w-4" />
-                    <span>Raid Warehouse with Pillager</span>
+                    <span>Enter Raid with Krag (Kill 30 Zombies)</span>
                   </button>
                 )}
             </>

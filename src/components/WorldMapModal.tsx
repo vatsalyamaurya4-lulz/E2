@@ -44,11 +44,11 @@ const SHORT_MAP_LABELS: Record<LocationId, string> = {
   foundry_warehouse: 'Old Foundry',
   hopetown: 'HopeTown',
   bramblewood_town: 'Bramblewood',
-  cinder_warehouse: 'Cinder Ridge',
+  cinder_warehouse: 'Hillcrest',
   grand_trainyard: 'Trainyard',
   ordnance_outpost: 'Ordnance',
-  saltflats_town: 'Saltflats',
-  blackwater_warehouse: 'Blackwater',
+  saltflats_town: 'Sunmeadow',
+  blackwater_warehouse: 'Silver Rapids',
   pinecrest_town: 'Pinecrest',
   clinic_outpost: 'St. Jude',
 };
@@ -107,11 +107,11 @@ export function WorldMapModal({
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#F2EDE4]/10 px-6 py-4">
           <div>
             <h2 className="font-display text-3xl font-bold tracking-tight text-[#F6F2EA]">
-              Wasteland Trunk Line Navigation Chart
+              Countryside Trunk Line Navigation Chart
             </h2>
             <p className="mt-0.5 text-sm text-[#AFA598]">
-              7,200 m continuous non-stop railway loop · 17 stops, 5 river bridges,
-              HopeTown, 6 trading towns &amp; Grand Iron Trainyard.
+              14,400 m continuous grassy valley railway loop · 17 stops, 5 river bridges,
+              HopeTown, 6 full towns &amp; Grand Iron Trainyard.
             </p>
           </div>
 
@@ -156,18 +156,18 @@ export function WorldMapModal({
               </div>
             </div>
 
-            <div className="relative mx-auto aspect-[16/10.5] max-h-[540px] w-full overflow-hidden rounded-md border border-[#F2EDE4]/10 bg-[#1B1916]">
+            <div className="relative mx-auto aspect-[16/10.5] max-h-[540px] w-full overflow-hidden rounded-md border border-[#8AD68A]/20 bg-[#1B2A1A]">
               <svg
                 viewBox="-18 -10 196 128"
                 preserveAspectRatio="xMidYMid meet"
                 className="h-full w-full select-none"
                 role="img"
-                aria-label="Continuous winding 7200 meter wasteland railway loop showing rivers, bridges, locomotive position, HopeTown, Grand Iron Trainyard, 6 trading towns, outposts, and warehouses"
+                aria-label="Continuous winding 14400 meter countryside railway loop showing rivers, bridges, locomotive position, HopeTown, Grand Iron Trainyard, 6 trading towns, outposts, and warehouses"
               >
                 {/* Survey gridlines */}
                 <g
                   fill="none"
-                  stroke="rgba(242, 237, 228, 0.045)"
+                  stroke="rgba(195, 238, 175, 0.06)"
                   strokeWidth="0.35"
                 >
                   {[0, 32, 64, 96, 128, 160].map((gx) => (
@@ -178,10 +178,10 @@ export function WorldMapModal({
                   ))}
                 </g>
 
-                {/* Topographic contour ridges in interior wasteland */}
+                {/* Topographic contour ridges in grassy valley interior */}
                 <g
                   fill="none"
-                  stroke="rgba(165, 148, 126, 0.09)"
+                  stroke="rgba(130, 204, 118, 0.16)"
                   strokeWidth="0.45"
                 >
                   <path d="M 48 40 C 62 32, 92 34, 108 46 C 118 55, 108 71, 86 72 C 62 73, 40 58, 48 40 Z" />
@@ -240,7 +240,7 @@ export function WorldMapModal({
                     fill="#E5DFD5"
                     fontFamily="monospace"
                   >
-                    7,200 m
+                    14,400 m
                   </text>
                   <text
                     x={80}
@@ -677,6 +677,20 @@ export function WorldMapModal({
                         </strong>
                       </div>
                     )}
+                    <div className="flex items-center justify-between rounded border border-[#F2EDE4]/10 bg-[#201E1C] px-3 py-2 text-xs">
+                      <span className="text-[#AFA598]">Torn Paper Note</span>
+                      <span
+                        className={`font-semibold ${
+                          hud.collectedPaperTowns.includes(selected.id)
+                            ? 'text-[#6BE694]'
+                            : 'text-[#F5BE49]'
+                        }`}
+                      >
+                        {hud.collectedPaperTowns.includes(selected.id)
+                          ? `Collected ("${selected.paperFragment ?? ''}")`
+                          : 'Hidden in Town — Walk to Find'}
+                      </span>
+                    </div>
                     {cargoForSelected.length > 0 ? (
                       <div className="rounded-md border border-[#6BE694]/35 bg-[#1B261E] p-3 text-xs text-[#C7F5D6]">
                         You are hauling{' '}
@@ -737,8 +751,8 @@ export function WorldMapModal({
                       <div className="flex items-start gap-2 rounded-md border border-[#E89020]/30 bg-[#231E18] p-3 text-xs leading-relaxed text-[#E6CFA8]">
                         <LockIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#E89020]" />
                         <span>
-                          Recruit the <strong>Pillager</strong> at Rustbelt
-                          Switchyard (1,540 m) to breach warehouse shutters.
+                          Recruit <strong>Krag (Pillager)</strong> at Rustbelt
+                          Switchyard (3,080 m) to enter warehouse raids together.
                         </span>
                       </div>
                     )}
@@ -880,7 +894,7 @@ export function WorldMapModal({
                   hud.crew.pillagerAboard ? 'text-[#F5BE49]' : 'text-[#8E867B]'
                 }
               >
-                {hud.crew.pillagerAboard ? 'Aboard' : '1,540m'}
+                {hud.crew.pillagerAboard ? 'Aboard' : '3,080m'}
               </strong>
             </span>
             <span aria-hidden="true" className="text-[#565048]">·</span>
@@ -891,7 +905,7 @@ export function WorldMapModal({
                   hud.crew.ordnanceAboard ? 'text-[#FF9E40]' : 'text-[#8E867B]'
                 }
               >
-                {hud.crew.ordnanceAboard ? 'Aboard' : '5,290m'}
+                {hud.crew.ordnanceAboard ? 'Aboard' : '10,580m'}
               </strong>
             </span>
             <span aria-hidden="true" className="text-[#565048]">·</span>
@@ -902,7 +916,7 @@ export function WorldMapModal({
                   hud.crew.medicAboard ? 'text-[#6BE694]' : 'text-[#8E867B]'
                 }
               >
-                {hud.crew.medicAboard ? 'Aboard' : '6,820m'}
+                {hud.crew.medicAboard ? 'Aboard' : '13,640m'}
               </strong>
             </span>
           </div>

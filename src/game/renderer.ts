@@ -246,17 +246,17 @@ export function renderGameScene(
 
   ctx.restore();
 
-  // Subtle atmospheric wasteland dusk vignette around viewport edges
+  // Gentle sunlit countryside warmth (bright daylight framing, no dark dusk)
   const grad = ctx.createRadialGradient(
     width * 0.5,
     height * 0.5,
-    Math.min(width, height) * 0.36,
+    Math.min(width, height) * 0.32,
     width * 0.5,
     height * 0.5,
-    Math.max(width, height) * 0.74
+    Math.max(width, height) * 0.78
   );
-  grad.addColorStop(0, 'rgba(15, 13, 12, 0)');
-  grad.addColorStop(1, 'rgba(12, 10, 9, 0.44)');
+  grad.addColorStop(0, 'rgba(255, 248, 214, 0.06)');
+  grad.addColorStop(1, 'rgba(32, 56, 22, 0.14)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, width, height);
 
@@ -294,28 +294,38 @@ function drawWastelandGround(
       const px = col * tile + r1 * tile;
       const py = row * tile + r2 * tile;
 
-      // Cracked ash / dusty patch or dry moss bed
-      ctx.fillStyle = r1 > 0.68 ? '#2F362B' : dustTint;
-      ctx.globalAlpha = 0.24 + hash2d(seed + 5) * 0.2;
+      // Sunlit clover & lush meadow grass patches
+      ctx.fillStyle = r1 > 0.62 ? '#78B35B' : dustTint;
+      ctx.globalAlpha = 0.28 + hash2d(seed + 5) * 0.18;
       ctx.beginPath();
       ctx.ellipse(
         px,
         py,
-        42 + r1 * 64,
-        28 + r2 * 40,
+        46 + r1 * 68,
+        30 + r2 * 44,
         r1 * Math.PI,
         0,
         Math.PI * 2
       );
       ctx.fill();
 
-      // Scattered pebbles
-      ctx.fillStyle = '#1B1917';
-      ctx.globalAlpha = 0.3;
-      for (let p = 0; p < 3; p++) {
-        const rx = px + (hash2d(seed + p * 11) - 0.5) * 150;
-        const ry = py + (hash2d(seed + p * 23) - 0.5) * 150;
-        ctx.fillRect(rx, ry, 3 + (p % 2) * 2, 2 + (p % 2));
+      // Grass blades & tiny sunlit wildflowers (daisies, buttercups, clover blossoms)
+      const flowerColors = ['#FFF8DC', '#FFE169', '#FFB5C2', '#A8E0FF'];
+      for (let p = 0; p < 4; p++) {
+        const rx = px + (hash2d(seed + p * 11) - 0.5) * 160;
+        const ry = py + (hash2d(seed + p * 23) - 0.5) * 160;
+        if (p < 2) {
+          ctx.fillStyle = '#3E7535';
+          ctx.globalAlpha = 0.38;
+          ctx.fillRect(rx, ry, 4, 2);
+          ctx.fillRect(rx + 3, ry - 2, 2, 4);
+        } else {
+          ctx.fillStyle = flowerColors[(Math.abs(col + row + p)) % flowerColors.length];
+          ctx.globalAlpha = 0.78;
+          ctx.beginPath();
+          ctx.arc(rx, ry, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     }
   }
@@ -331,17 +341,17 @@ function drawLevelCrossings(
   landmarks: RenderLandmark[],
   rivers: RenderRiver[]
 ) {
-  const step = 1920;
+  const step = 2240;
   const first = Math.floor(viewLeft / step) * step;
   for (let rx = first; rx <= viewRight + step; rx += step) {
-    const roadX = rx + 820;
+    const roadX = rx + 920;
     if (roadX < viewLeft - 140 || roadX > viewRight + 140) continue;
-    if (landmarks.some((lm) => Math.abs(roadX - lm.x) < 340)) continue;
+    if (landmarks.some((lm) => Math.abs(roadX - lm.x) < 460)) continue;
     if (rivers.some((rv) => Math.abs(roadX - rv.x) < rv.widthPx + 140)) continue;
 
     ctx.save();
-    // Dusty dirt wagon road crossing north-to-south
-    ctx.fillStyle = '#3A3229';
+    // Sunlit country gravel wagon lane crossing north-to-south
+    ctx.fillStyle = '#C4B18D';
     ctx.beginPath();
     ctx.moveTo(roadX - 28, viewTop - 60);
     ctx.lineTo(roadX + 28, viewTop - 60);
@@ -350,8 +360,8 @@ function drawLevelCrossings(
     ctx.closePath();
     ctx.fill();
 
-    // Tire ruts
-    ctx.strokeStyle = 'rgba(26, 22, 18, 0.5)';
+    // Soft wheel tracks
+    ctx.strokeStyle = 'rgba(132, 108, 76, 0.45)';
     ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.moveTo(roadX - 10, viewTop - 60);
@@ -360,10 +370,10 @@ function drawLevelCrossings(
     ctx.lineTo(roadX + 36, viewBottom + 60);
     ctx.stroke();
 
-    // Wooden grade-crossing planks over track zone
-    ctx.fillStyle = '#4B3A2A';
+    // Warm timber grade-crossing planks over track zone
+    ctx.fillStyle = '#7A5B3C';
     ctx.fillRect(roadX - 24, -44, 52, 88);
-    ctx.strokeStyle = '#251C14';
+    ctx.strokeStyle = '#4B3623';
     ctx.lineWidth = 1.5;
     for (let py = -40; py <= 40; py += 10) {
       ctx.beginPath();
@@ -372,15 +382,15 @@ function drawLevelCrossings(
       ctx.stroke();
     }
 
-    // Crossbuck warning posts
+    // Crisp white crossbuck warning posts
     for (const [cx, cy] of [
       [roadX - 36, -84],
       [roadX + 42, 84],
     ]) {
-      ctx.fillStyle = '#1E1B18';
+      ctx.fillStyle = '#3B3228';
       ctx.fillRect(cx - 3, cy - 3, 6, 6);
-      ctx.strokeStyle = '#DDD5C5';
-      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = '#FFF9EC';
+      ctx.lineWidth = 2.6;
       ctx.beginPath();
       ctx.moveTo(cx - 8, cy - 8);
       ctx.lineTo(cx + 8, cy + 8);
@@ -431,29 +441,29 @@ function drawRivers(
       ctx.closePath();
     };
 
-    // Muddy rocky riverbanks
-    traceRiverBand(30);
-    ctx.fillStyle = '#332C24';
+    // Lush grassy river embankment
+    traceRiverBand(32);
+    ctx.fillStyle = '#497B3A';
     ctx.fill();
 
-    // Wet gravel shoals
+    // Sunlit sandy pebble shoals
     traceRiverBand(14);
-    ctx.fillStyle = '#2A2D2B';
+    ctx.fillStyle = '#BEB08C';
     ctx.fill();
 
-    // Shallow water border
+    // Shallow sunlit water border
     traceRiverBand(0);
     ctx.fillStyle = rv.shallowColor;
     ctx.fill();
 
-    // Deep main river current
+    // Deep bright blue river current
     traceRiverBand(-24);
     ctx.fillStyle = rv.waterColor;
     ctx.fill();
 
-    // Animated flowing current streaks & rapids foam
-    ctx.strokeStyle = 'rgba(205, 232, 240, 0.22)';
-    ctx.lineWidth = 2;
+    // Sparkling animated current streaks
+    ctx.strokeStyle = 'rgba(236, 250, 255, 0.44)';
+    ctx.lineWidth = 2.2;
     const flowOffset = (time * 58) % 90;
     for (let lane = -3; lane <= 3; lane++) {
       const laneOffset = lane * (halfW * 0.24);
@@ -466,21 +476,21 @@ function drawRivers(
       }
     }
 
-    // Riverbank boulders & reeds outside the bridge corridor
+    // Sunlit limestone boulders & lush reeds outside the bridge corridor
     for (let y = yStart + 40; y < viewBottom + 60; y += 110) {
       if (Math.abs(y) < 110) continue;
       const cx = getCenterX(y);
       const side = hash2d(y + rv.widthPx) > 0.5 ? 1 : -1;
       const bx = cx + side * (halfW + 14);
-      ctx.fillStyle = '#4B4843';
+      ctx.fillStyle = '#9C968A';
       ctx.beginPath();
       ctx.ellipse(bx, y, 12, 8, side * 0.4, 0, Math.PI * 2);
       ctx.fill();
 
-      // Reeds tuft
-      ctx.fillStyle = '#3B4D36';
+      // Vibrant green river reeds
+      ctx.fillStyle = '#3C823E';
       ctx.beginPath();
-      ctx.arc(cx - side * (halfW + 8), y + 18, 9, 0, Math.PI * 2);
+      ctx.arc(cx - side * (halfW + 8), y + 18, 9.5, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -497,54 +507,54 @@ function drawRailwayTrack(
   const clampedRight = viewRight + 40;
   const span = clampedRight - clampedLeft;
 
-  // Raised gravel ballast embankment
-  ctx.fillStyle = '#22201E';
+  // Sunlit crushed limestone ballast embankment
+  ctx.fillStyle = '#7D776C';
   ctx.fillRect(clampedLeft, -66, span, 132);
 
-  // Inner crushed ballast bed
-  ctx.fillStyle = '#312E2A';
+  // Inner bright gravel ballast bed
+  ctx.fillStyle = '#968F82';
   ctx.fillRect(clampedLeft, -54, span, 108);
 
-  // Subtle shoulder lines
-  ctx.fillStyle = 'rgba(255, 240, 220, 0.04)';
+  // Subtle sunlit shoulder highlights
+  ctx.fillStyle = 'rgba(255, 250, 232, 0.14)';
   ctx.fillRect(clampedLeft, -54, span, 3);
   ctx.fillRect(clampedLeft, 51, span, 3);
 
   // Ballast gravel speckles
   const gravelStep = 40;
   const gStart = Math.floor(clampedLeft / gravelStep) * gravelStep;
-  ctx.fillStyle = 'rgba(18, 16, 14, 0.45)';
+  ctx.fillStyle = 'rgba(82, 76, 66, 0.34)';
   for (let gx = gStart; gx < clampedRight; gx += gravelStep) {
     const h = hash2d(gx * 0.13);
     ctx.fillRect(gx + h * 18, -48 + h * 92, 5, 3);
     ctx.fillRect(gx + (1 - h) * 24, -44 + hash2d(gx * 0.29) * 86, 4, 2);
   }
 
-  // Wooden railway sleepers (ties)
+  // Warm sun-baked oak railway sleepers (ties)
   const tieSpacing = 28;
   const firstTie = Math.floor(clampedLeft / tieSpacing) * tieSpacing;
   for (let x = firstTie; x < clampedRight; x += tieSpacing) {
     const jitter = (hash2d(x * 0.07) - 0.5) * 2.2;
-    ctx.fillStyle = '#1E1813';
+    ctx.fillStyle = '#473424';
     ctx.fillRect(x - 4, -43 + jitter, 11, 86);
-    ctx.fillStyle = '#3B2F25';
+    ctx.fillStyle = '#6B4F37';
     ctx.fillRect(x - 3, -42 + jitter, 9, 84);
     // Iron chair plates holding rails
-    ctx.fillStyle = '#262321';
+    ctx.fillStyle = '#3B3936';
     ctx.fillRect(x - 4, -33, 11, 9);
     ctx.fillRect(x - 4, 24, 11, 9);
   }
 
-  // Twin heavy steel rails (top & bottom)
+  // Twin gleaming heavy steel rails (top & bottom)
   const railYs = [-29, 29];
   for (const ry of railYs) {
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+    ctx.fillStyle = 'rgba(26, 22, 18, 0.38)';
     ctx.fillRect(clampedLeft, ry + 2, span, 5);
-    ctx.fillStyle = '#5C4A3D';
+    ctx.fillStyle = '#756657';
     ctx.fillRect(clampedLeft, ry - 3, span, 6);
-    ctx.fillStyle = '#9BA2A6';
+    ctx.fillStyle = '#C4CCD2';
     ctx.fillRect(clampedLeft, ry - 1.5, span, 3);
-    ctx.fillStyle = 'rgba(255, 248, 235, 0.35)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
     ctx.fillRect(clampedLeft, ry - 1.5, span, 1);
   }
 }
@@ -771,15 +781,19 @@ function drawWastelandProps(
             ? side * (128 + hash2d(seed + 13) * 165)
             : side * (310 + hash2d(seed + 17) * 230);
 
-        // Keep station platforms clear
+        // Keep station platforms & expanded towns clear of scattered countryside props
         if (
           side === -1 &&
-          py > -310 &&
-          landmarks.some(
-            (lm) =>
-              Math.abs(px - lm.x) <
-              (lm.kind === 'hopetown' || lm.kind === 'trainyard' ? 350 : 290)
-          )
+          landmarks.some((lm) => {
+            const clearanceX =
+              lm.kind === 'town'
+                ? 440
+                : lm.kind === 'hopetown' || lm.kind === 'trainyard'
+                  ? 360
+                  : 290;
+            const clearanceY = lm.kind === 'town' ? -470 : -320;
+            return py > clearanceY && Math.abs(px - lm.x) < clearanceX;
+          })
         ) {
           continue;
         }
@@ -792,22 +806,22 @@ function drawWastelandProps(
           continue;
         }
 
-        if (rType < 0.22) {
+        if (rType < 0.34) {
           drawPineCluster(ctx, px, py, seed);
-        } else if (rType < 0.38) {
-          drawDeadTree(ctx, px, py, seed);
-        } else if (rType < 0.54) {
+        } else if (rType < 0.52) {
+          drawOakGrove(ctx, px, py, seed);
+        } else if (rType < 0.66) {
+          drawWildflowerPatch(ctx, px, py, seed);
+        } else if (rType < 0.77) {
+          drawHayBales(ctx, px, py, seed);
+        } else if (rType < 0.87) {
           drawRockOutcrop(ctx, px, py, seed);
-        } else if (rType < 0.68) {
-          drawRuinedWall(ctx, px, py, seed);
-        } else if (rType < 0.8) {
-          drawCrater(ctx, px, py, 24 + hash2d(seed + 29) * 28);
-        } else if (rType < 0.91) {
-          drawScrapHulk(ctx, px, py, seed);
+        } else if (rType < 0.93 && band === 0) {
+          drawPastureFence(ctx, px, py, seed);
         } else if (band === 0) {
           drawSignalPost(ctx, px, side * 84, side);
         } else {
-          drawRustedSilo(ctx, px, py, seed);
+          drawCountryBarn(ctx, px, py, seed);
         }
       }
     }
@@ -824,29 +838,145 @@ function drawPineCluster(
   ctx.save();
   ctx.translate(x, y);
   for (let i = 0; i < count; i++) {
-    const ox = (hash2d(seed + i * 19) - 0.5) * 44;
-    const oy = (hash2d(seed + i * 31) - 0.5) * 34;
-    const r = 15 + hash2d(seed + i * 7) * 14;
-    ctx.fillStyle = 'rgba(0,0,0,0.34)';
+    const ox = (hash2d(seed + i * 19) - 0.5) * 48;
+    const oy = (hash2d(seed + i * 31) - 0.5) * 38;
+    const r = 17 + hash2d(seed + i * 7) * 14;
+    ctx.fillStyle = 'rgba(20, 42, 16, 0.28)';
     ctx.beginPath();
-    ctx.arc(ox + 4, oy + 5, r, 0, Math.PI * 2);
+    ctx.arc(ox + 5, oy + 6, r, 0, Math.PI * 2);
     ctx.fill();
 
-    // Dark evergreen foliage rings
-    ctx.fillStyle = '#223023';
+    // Lush sunlit evergreen foliage rings
+    ctx.fillStyle = '#2B6632';
     ctx.beginPath();
     ctx.arc(ox, oy, r, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#2E402E';
+    ctx.fillStyle = '#3E8442';
     ctx.beginPath();
-    ctx.arc(ox - 2, oy - 2, r * 0.72, 0, Math.PI * 2);
+    ctx.arc(ox - 2, oy - 2, r * 0.74, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#3E543D';
+    ctx.fillStyle = '#5CA656';
     ctx.beginPath();
-    ctx.arc(ox - 3, oy - 3, r * 0.42, 0, Math.PI * 2);
+    ctx.arc(ox - 3.5, oy - 3.5, r * 0.44, 0, Math.PI * 2);
     ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawOakGrove(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  seed: number
+) {
+  const count = 2 + Math.floor(hash2d(seed + 9) * 2);
+  ctx.save();
+  ctx.translate(x, y);
+  for (let i = 0; i < count; i++) {
+    const ox = (hash2d(seed + i * 23) - 0.5) * 44;
+    const oy = (hash2d(seed + i * 37) - 0.5) * 36;
+    const r = 18 + hash2d(seed + i * 11) * 14;
+    ctx.fillStyle = 'rgba(24, 46, 18, 0.25)';
+    ctx.beginPath();
+    ctx.arc(ox + 6, oy + 7, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#3D7D38';
+    ctx.beginPath();
+    ctx.arc(ox, oy, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#58A148';
+    ctx.beginPath();
+    ctx.arc(ox - 3, oy - 3, r * 0.74, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#7AC25B';
+    ctx.beginPath();
+    ctx.arc(ox - 5, oy - 5, r * 0.42, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawWildflowerPatch(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  seed: number
+) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = 'rgba(130, 188, 92, 0.42)';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 34, 22, hash2d(seed) * Math.PI, 0, Math.PI * 2);
+  ctx.fill();
+
+  const palette = ['#FFF7D6', '#FFE15D', '#FF9EB5', '#9BE0FF'];
+  for (let i = 0; i < 9; i++) {
+    const fx = (hash2d(seed + i * 13) - 0.5) * 52;
+    const fy = (hash2d(seed + i * 29) - 0.5) * 32;
+    ctx.fillStyle = palette[i % palette.length];
+    ctx.beginPath();
+    ctx.arc(fx, fy, 3 + (i % 2), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawHayBales(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  seed: number
+) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate((hash2d(seed + 11) - 0.5) * 0.45);
+  const count = 2 + Math.floor(hash2d(seed + 3) * 2);
+  for (let i = 0; i < count; i++) {
+    const bx = i * 26 - 18;
+    const by = (i % 2) * 14 - 7;
+    ctx.fillStyle = 'rgba(24, 38, 16, 0.28)';
+    ctx.beginPath();
+    ctx.arc(bx + 3, by + 4, 12, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#D9B14C';
+    ctx.beginPath();
+    ctx.arc(bx, by, 11.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#A67F2C';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.strokeStyle = '#F2D67B';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(bx, by, 6.5, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawPastureFence(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  seed: number
+) {
+  const len = 76 + hash2d(seed + 5) * 44;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = 'rgba(24, 38, 16, 0.25)';
+  ctx.fillRect(-len * 0.5 + 3, 2, len, 6);
+  ctx.fillStyle = '#8F6A43';
+  ctx.fillRect(-len * 0.5, -2, len, 5);
+  ctx.fillStyle = '#6B4D2E';
+  for (let px = -len * 0.5; px <= len * 0.5; px += 24) {
+    ctx.fillRect(px - 3, -4, 6, 9);
   }
   ctx.restore();
 }
@@ -857,174 +987,74 @@ function drawRockOutcrop(
   y: number,
   seed: number
 ) {
-  const rx = 24 + hash2d(seed + 5) * 26;
-  const ry = 16 + hash2d(seed + 11) * 18;
+  const rx = 20 + hash2d(seed + 5) * 20;
+  const ry = 14 + hash2d(seed + 11) * 14;
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate((hash2d(seed + 21) - 0.5) * 1.4);
 
-  ctx.fillStyle = 'rgba(0,0,0,0.38)';
+  ctx.fillStyle = 'rgba(22, 38, 18, 0.26)';
   ctx.beginPath();
-  ctx.ellipse(5, 6, rx, ry, 0, 0, Math.PI * 2);
+  ctx.ellipse(4, 5, rx, ry, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = '#47433E';
+  ctx.fillStyle = '#8C8980';
   ctx.beginPath();
   ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = '#5B564F';
+  ctx.fillStyle = '#ABA79C';
   ctx.beginPath();
   ctx.ellipse(-rx * 0.18, -ry * 0.18, rx * 0.65, ry * 0.6, 0.2, 0, Math.PI * 2);
   ctx.fill();
+
+  // Touch of green moss
+  ctx.fillStyle = '#538C45';
+  ctx.beginPath();
+  ctx.arc(rx * 0.35, -ry * 0.2, 5.5, 0, Math.PI * 2);
+  ctx.fill();
   ctx.restore();
 }
 
-function drawRustedSilo(
+function drawCountryBarn(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
   seed: number
 ) {
-  const r = 20 + hash2d(seed + 6) * 12;
+  const w = 68 + hash2d(seed + 3) * 26;
+  const h = 44 + hash2d(seed + 9) * 18;
   ctx.save();
   ctx.translate(x, y);
-  ctx.fillStyle = 'rgba(0,0,0,0.45)';
-  ctx.beginPath();
-  ctx.arc(5, 6, r, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.rotate((hash2d(seed + 17) - 0.5) * 0.12);
 
-  ctx.fillStyle = '#513C32';
+  // Shadow
+  ctx.fillStyle = 'rgba(20, 34, 16, 0.3)';
+  ctx.fillRect(-w * 0.5 + 6, -h * 0.5 + 6, w, h);
+
+  // Bright country red barn roof + sunlit ridge
+  ctx.fillStyle = '#A83F32';
+  ctx.fillRect(-w * 0.5, -h * 0.5, w, h * 0.5);
+  ctx.fillStyle = '#8C3227';
+  ctx.fillRect(-w * 0.5, 0, w, h * 0.5);
+  ctx.fillStyle = '#F2E7D3';
+  ctx.fillRect(-w * 0.5, -1.5, w, 3);
+  ctx.strokeStyle = '#542019';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(-w * 0.5, -h * 0.5, w, h);
+
+  // Silo beside barn
+  ctx.fillStyle = '#C9C3B4';
   ctx.beginPath();
-  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.arc(w * 0.5 + 16, 0, 14, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#2B201A';
+  ctx.strokeStyle = '#757065';
   ctx.lineWidth = 2;
   ctx.stroke();
-
-  ctx.fillStyle = '#3B2D26';
+  ctx.fillStyle = '#8A949C';
   ctx.beginPath();
-  ctx.arc(0, 0, r * 0.4, 0, Math.PI * 2);
+  ctx.arc(w * 0.5 + 16, 0, 8, 0, Math.PI * 2);
   ctx.fill();
-  ctx.restore();
-}
-
-function drawRuinedWall(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  seed: number
-) {
-  const w = 64 + hash2d(seed + 3) * 56;
-  const h = 42 + hash2d(seed + 9) * 32;
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate((hash2d(seed + 17) - 0.5) * 0.22);
-
-  ctx.fillStyle = 'rgba(20, 18, 16, 0.55)';
-  ctx.fillRect(-w * 0.5 + 4, -h * 0.5 + 4, w, h);
-  ctx.fillStyle = '#383430';
-  ctx.fillRect(-w * 0.5, -h * 0.5, w, h);
-
-  ctx.strokeStyle = '#5B463B';
-  ctx.lineWidth = 7;
-  ctx.beginPath();
-  ctx.moveTo(-w * 0.5, h * 0.3);
-  ctx.lineTo(-w * 0.5, -h * 0.5);
-  ctx.lineTo(w * 0.45, -h * 0.5);
-  ctx.lineTo(w * 0.45, h * 0.15);
-  ctx.stroke();
-
-  ctx.fillStyle = '#4A3C35';
-  ctx.fillRect(-w * 0.2, -h * 0.1, 10, 8);
-  ctx.fillRect(w * 0.12, h * 0.18, 12, 7);
-  ctx.restore();
-}
-
-function drawDeadTree(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  seed: number
-) {
-  const radius = 14 + hash2d(seed + 4) * 14;
-  ctx.save();
-  ctx.translate(x, y);
-
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
-  ctx.beginPath();
-  ctx.arc(5, 6, radius * 0.9, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.strokeStyle = '#241F1B';
-  ctx.lineWidth = 3;
-  const branches = 5 + Math.floor(hash2d(seed + 8) * 3);
-  for (let i = 0; i < branches; i++) {
-    const a = (i / branches) * Math.PI * 2 + hash2d(seed + i * 5) * 0.5;
-    const len = radius * (0.75 + hash2d(seed + i * 9) * 0.55);
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(Math.cos(a) * len, Math.sin(a) * len);
-    ctx.stroke();
-  }
-
-  ctx.fillStyle = '#3C3128';
-  ctx.beginPath();
-  ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-}
-
-function drawCrater(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  r: number
-) {
-  ctx.save();
-  ctx.fillStyle = 'rgba(18, 16, 14, 0.55)';
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.strokeStyle = 'rgba(92, 82, 72, 0.32)';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.arc(x, y, r * 0.94, 0, Math.PI * 2);
-  ctx.stroke();
-
-  ctx.fillStyle = 'rgba(12, 10, 9, 0.6)';
-  ctx.beginPath();
-  ctx.arc(x, y, r * 0.52, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-}
-
-function drawScrapHulk(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  seed: number
-) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate((hash2d(seed + 11) - 0.5) * 0.65);
-
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
-  ctx.fillRect(-30, -13, 66, 32);
-
-  ctx.fillStyle = '#533B30';
-  ctx.fillRect(-32, -16, 64, 30);
-  ctx.fillStyle = '#3D2C24';
-  ctx.fillRect(-26, -12, 52, 22);
-  ctx.strokeStyle = '#6E4C3C';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(-32, -16, 64, 30);
-
-  ctx.fillStyle = 'rgba(20, 15, 12, 0.45)';
-  for (let rx = -22; rx <= 22; rx += 11) {
-    ctx.fillRect(rx, -15, 2, 28);
-  }
   ctx.restore();
 }
 
@@ -2542,7 +2572,7 @@ function drawLocationLandmark(
   viewLeft: number,
   viewRight: number
 ) {
-  if (landmark.x + 380 < viewLeft || landmark.x - 380 > viewRight) return;
+  if (landmark.x + 520 < viewLeft || landmark.x - 520 > viewRight) return;
 
   ctx.save();
   ctx.translate(landmark.x, 0);
@@ -2551,24 +2581,24 @@ function drawLocationLandmark(
   const isTrainyard = landmark.kind === 'trainyard';
   const isTown = landmark.kind === 'town';
   const isWarehouse = landmark.kind === 'warehouse';
-  const platHalfW = isHopeTown || isTrainyard ? 174 : isTown ? 150 : 134;
+  const platHalfW = isTown ? 245 : isHopeTown || isTrainyard ? 182 : 138;
 
   // Siding platform (above railway embankment y = -114 to -66)
-  ctx.fillStyle = 'rgba(0,0,0,0.42)';
+  ctx.fillStyle = 'rgba(20, 32, 16, 0.34)';
   ctx.fillRect(-platHalfW - 4, -110, platHalfW * 2 + 8, 48);
 
   ctx.fillStyle = isTrainyard
-    ? '#33363A'
+    ? '#5E6369'
     : isWarehouse
-      ? '#3B3936'
+      ? '#6D6B66'
       : isHopeTown
-        ? '#3D3B38'
+        ? '#737069'
         : isTown
-          ? '#4B3E31'
-          : '#43382E';
+          ? '#9A7D5B'
+          : '#7D6852';
   ctx.fillRect(-platHalfW, -114, platHalfW * 2, 46);
 
-  ctx.strokeStyle = 'rgba(20, 17, 14, 0.45)';
+  ctx.strokeStyle = 'rgba(42, 34, 24, 0.35)';
   ctx.lineWidth = 1.2;
   const step = isWarehouse || isHopeTown || isTrainyard ? 32 : 18;
   for (let px = -platHalfW + 10; px <= platHalfW - 10; px += step) {
@@ -2768,47 +2798,159 @@ function drawLocationLandmark(
       ctx.fillRect(-45, -98, 6, 6);
     }
   } else if (isTown) {
-    ctx.fillStyle = 'rgba(0,0,0,0.45)';
-    ctx.fillRect(-132, -214, 176, 102);
-    ctx.fillStyle = '#4B3A2E';
-    ctx.fillRect(-136, -218, 176, 104);
-    ctx.fillStyle = '#384148';
-    ctx.fillRect(-140, -222, 184, 52);
-    ctx.fillStyle = '#2B3238';
-    ctx.fillRect(-140, -170, 184, 52);
-    ctx.fillStyle = '#1E2328';
-    ctx.fillRect(-140, -171, 184, 3);
-
-    for (const wx of [-114, -68, -22, 16]) {
-      ctx.fillStyle = '#FFE091';
-      ctx.fillRect(wx, -124, 14, 5);
-    }
-
-    ctx.fillStyle = 'rgba(0,0,0,0.45)';
-    ctx.beginPath();
-    ctx.arc(96, -166, 30, 0, Math.PI * 2);
+    // ---- LARGE THRIVING COUNTRYSIDE TOWN SPRAWL ----
+    // Lush town green lawn & wooden perimeter picket border
+    ctx.fillStyle = '#6EA653';
+    roundRect(ctx, -370, -422, 740, 308, 12);
     ctx.fill();
-    ctx.fillStyle = '#5C4432';
-    ctx.beginPath();
-    ctx.arc(92, -170, 28, 0, Math.PI * 2);
+    ctx.strokeStyle = '#A88456';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Cobblestone main street, cross avenue, and central market plaza
+    ctx.fillStyle = '#C7BAA0';
+    ctx.fillRect(-340, -252, 680, 44);
+    ctx.fillRect(-34, -395, 68, 281);
+    roundRect(ctx, -84, -278, 168, 96, 8);
     ctx.fill();
-    ctx.strokeStyle = '#2B221B';
+
+    // Central animated village stone fountain in the square
+    ctx.fillStyle = '#C5BCB0';
+    ctx.beginPath();
+    ctx.arc(0, -230, 22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#4CB3DB';
+    ctx.beginPath();
+    ctx.arc(0, -230, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(240, 252, 255, 0.7)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, -230, 5 + ((time * 12) % 10), 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Helper for pitched-roof sunlit cottages & town buildings
+    const drawVillageBuilding = (
+      bx: number,
+      by: number,
+      bw: number,
+      bh: number,
+      roofLight: string,
+      roofDark: string,
+      wallColor: string
+    ) => {
+      ctx.fillStyle = 'rgba(20, 36, 16, 0.3)';
+      ctx.fillRect(bx + 5, by + 6, bw, bh);
+      ctx.fillStyle = wallColor;
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.fillStyle = roofLight;
+      ctx.fillRect(bx - 3, by - 3, bw + 6, bh * 0.52);
+      ctx.fillStyle = roofDark;
+      ctx.fillRect(bx - 3, by - 3 + bh * 0.52, bw + 6, bh * 0.48 + 3);
+      ctx.fillStyle = 'rgba(255, 245, 224, 0.45)';
+      ctx.fillRect(bx - 3, by + bh * 0.49, bw + 6, 3);
+      ctx.fillStyle = '#754638';
+      ctx.fillRect(bx + bw - 18, by + 6, 10, 10);
+    };
+
+    // Northern Town Hall with brass clock dome
+    drawVillageBuilding(-66, -398, 132, 74, '#4E725C', '#3A5846', '#E5DAC5');
+    ctx.fillStyle = '#D9B154';
+    ctx.beginPath();
+    ctx.arc(0, -361, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFF9E8';
+    ctx.beginPath();
+    ctx.arc(0, -361, 8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Northwest Specialty Mill / Guildhall & Bakery
+    drawVillageBuilding(-295, -392, 132, 76, '#C2583E', '#9C422D', '#E2D4BD');
+    drawVillageBuilding(-150, -380, 68, 60, '#B0743A', '#8C5B2C', '#E8DEC9');
+
+    // Northeast Town Inn & Cottages
+    drawVillageBuilding(86, -384, 118, 68, '#4E6B82', '#395266', '#E4DAC6');
+    drawVillageBuilding(222, -390, 108, 72, '#B8543B', '#913E2B', '#E5D8C3');
+
+    // Southern Stationmaster Freight Depot & General Store facing tracks
+    drawVillageBuilding(-290, -196, 148, 74, '#A8523B', '#843E2B', '#DFD3BE');
+    drawVillageBuilding(-124, -184, 72, 60, '#4E725B', '#3A5644', '#E5DAC7');
+    drawVillageBuilding(64, -194, 138, 72, '#536A78', '#3E515C', '#DED2BC');
+
+    // Wooden Railway Water Tower on east flank
+    ctx.fillStyle = 'rgba(20, 34, 16, 0.34)';
+    ctx.beginPath();
+    ctx.arc(278, -158, 30, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#8F6842';
+    ctx.beginPath();
+    ctx.arc(274, -162, 28, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#4B3623';
     ctx.lineWidth = 2.5;
     ctx.stroke();
-    ctx.fillStyle = '#3B2C20';
+    ctx.fillStyle = '#6A4C2E';
     ctx.beginPath();
-    ctx.arc(92, -170, 11, 0, Math.PI * 2);
+    ctx.arc(274, -162, 10, 0, Math.PI * 2);
     ctx.fill();
 
+    // Colorful striped market stalls lining the plaza
+    const stalls = [
+      { x: -195, y: -272, color: '#D14B3A' },
+      { x: -135, y: -272, color: '#3C8568' },
+      { x: 105, y: -272, color: '#D99426' },
+      { x: 165, y: -272, color: '#3E6E9E' },
+    ];
+    for (const st of stalls) {
+      for (let i = 0; i < 4; i++) {
+        ctx.fillStyle = i % 2 === 0 ? st.color : '#FAF2E1';
+        ctx.fillRect(st.x + i * 11, st.y, 11, 20);
+      }
+      ctx.strokeStyle = '#4B3A2A';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(st.x, st.y, 44, 20);
+    }
+
+    // Flower beds & shade trees inside the village
+    for (const [fx, fy] of [
+      [-64, -274],
+      [48, -274],
+      [-64, -196],
+      [48, -196],
+    ]) {
+      ctx.fillStyle = '#477E39';
+      ctx.fillRect(fx, fy, 18, 12);
+      ctx.fillStyle = '#FFE26A';
+      ctx.fillRect(fx + 3, fy + 3, 4, 4);
+      ctx.fillStyle = '#FF9EB5';
+      ctx.fillRect(fx + 11, fy + 5, 4, 4);
+    }
+    for (const [tx, ty] of [
+      [-336, -340],
+      [-336, -155],
+      [338, -335],
+      [336, -165],
+    ]) {
+      ctx.fillStyle = '#3B7D3B';
+      ctx.beginPath();
+      ctx.arc(tx, ty, 20, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#5CA852';
+      ctx.beginPath();
+      ctx.arc(tx - 3, ty - 3, 12, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Trackside cargo pallets
     const pallets = [
-      { x: -116, y: -104, w: 22, h: 16 },
-      { x: -90, y: -101, w: 18, h: 14 },
-      { x: 96, y: -104, w: 22, h: 16 },
+      { x: -178, y: -104, w: 22, h: 16 },
+      { x: -152, y: -101, w: 18, h: 14 },
+      { x: 148, y: -104, w: 22, h: 16 },
     ];
     for (const pl of pallets) {
-      ctx.fillStyle = '#7B562E';
+      ctx.fillStyle = '#9C6D38';
       ctx.fillRect(pl.x, pl.y, pl.w, pl.h);
-      ctx.strokeStyle = landmark.hasDeliverableCargo ? '#6BE694' : '#3C2916';
+      ctx.strokeStyle = landmark.hasDeliverableCargo ? '#6BE694' : '#4D3418';
       ctx.lineWidth = 1.6;
       ctx.strokeRect(pl.x, pl.y, pl.w, pl.h);
     }
@@ -3030,7 +3172,15 @@ function drawLocationLandmark(
   const textW = ctx.measureText(signLabel).width;
   const boxW = textW + 28;
   const boxH = 28;
-  const boxY = isTrainyard ? -296 : isHopeTown ? -274 : isWarehouse || isTown ? -256 : -232;
+  const boxY = isTown
+    ? -458
+    : isTrainyard
+      ? -296
+      : isHopeTown
+        ? -274
+        : isWarehouse
+          ? -256
+          : -232;
 
   ctx.fillStyle = 'rgba(20, 18, 17, 0.92)';
   roundRect(ctx, -boxW / 2, boxY, boxW, boxH, 5);

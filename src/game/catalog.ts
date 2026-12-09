@@ -156,7 +156,7 @@ export const LOCOMOTIVES: Record<LocomotiveId, LocomotiveDefinition> = {
     shortName: 'E2',
     classCode: '0-6-0T',
     cost: 0,
-    liveryLabel: 'Weathered Teal',
+    liveryLabel: 'Brighton Teal',
     primaryColor: '#356E76',
     secondaryColor: '#254F56',
     trimColor: '#C89947',
@@ -214,7 +214,7 @@ export const LOCOMOTIVES: Record<LocomotiveId, LocomotiveDefinition> = {
     extraArmament: false,
     hasTender: true,
     summary:
-      'High-pressure Scottish express freight tender locomotive capable of blistering 230 km/h runs across the wasteland.',
+      'High-pressure Scottish express freight tender locomotive capable of blistering 230 km/h runs across the green valleys.',
     buffs: [
       '+1 extra upgrade level on EVERY train upgrade (Max Lv 5)',
       '230 km/h Max Speed & rapid express acceleration',
@@ -378,12 +378,17 @@ export const TRAIN_UPGRADES: Record<TrainUpgradeId, TrainUpgradeDefinition> = {
 export const WAVE_COOLDOWN_SECONDS = 60;
 export const DAY_DURATION_SECONDS = 90;
 export const PIXELS_PER_METER = 16;
-export const LOOP_CIRCUMFERENCE_METERS = 7200;
+// Expanded 14,400 m continuous loop — twice the open grassy countryside between towns & stops!
+export const LOOP_CIRCUMFERENCE_METERS = 14400;
 export const LOOP_CIRCUMFERENCE_PX =
   LOOP_CIRCUMFERENCE_METERS * PIXELS_PER_METER;
-export const STATION_INTERACT_RADIUS = 275;
+export const STATION_INTERACT_RADIUS = 360;
 export const CAMERA_ZOOM = 0.72; // Larger tactical view (~1.39x wider & taller)
 export const HOPETOWN_DEFENSE_COSTS = [280, 520, 820];
+export const RAID_TARGET_ZOMBIES = 30;
+
+export const COMPLETE_PAPER_MESSAGE =
+  'in the forests of milbrook may lie an axe? need wood';
 
 export function wrapMeters(meters: number): number {
   const m = meters % LOOP_CIRCUMFERENCE_METERS;
@@ -409,7 +414,7 @@ export function signedRingDeltaPx(fromPx: number, targetModPx: number): number {
 }
 
 /**
- * Shortest signed distance in meters from `fromMeters` to `targetMeters` around the 7,200m continuous loop.
+ * Shortest signed distance in meters from `fromMeters` to `targetMeters` around the 14,400m continuous loop.
  */
 export function signedRingDeltaMeters(
   fromMeters: number,
@@ -425,20 +430,20 @@ export function signedRingDeltaMeters(
 }
 
 // =========================================================================
-// ORGANIC CONTINUOUS CLOSED-LOOP RAILWAY SPLINE (NOT A PERFECT CIRCLE)
-// Winding wasteland trunk line with curves, valleys, ridges & river bridges
+// ORGANIC CONTINUOUS CLOSED-LOOP COUNTRYSIDE RAILWAY SPLINE (NOT A CIRCLE)
+// Winding valley trunk line with green ridges, meadows & river bridges
 // ViewBox coordinates roughly spanning X: 0..160, Y: 0..108
 // =========================================================================
 const LOOP_CONTROL_POINTS: Array<[number, number]> = [
   [36, 17],  // 0m North Railhead
-  [64, 13],  // Northern ridge bend
+  [64, 13],  // Northern meadow bend
   [98, 22],  // Millbrook valley dip
   [129, 17], // Ironworks bluff
   [146, 35], // East Rustbelt sweeping bend
   [136, 56], // Redwater gorge crossing
   [148, 78], // Southeast Coalridge headland
   [124, 92], // Foundry southern approach
-  [90, 86],  // HopeTown basin sanctuary
+  [90, 86],  // HopeTown valley sanctuary
   [62, 95],  // Bramblewood southern loop
   [31, 88],  // Cinder Ridge bend
   [15, 73],  // Grand Trainyard / Ordnance western turn
@@ -509,7 +514,6 @@ const LOOP_SAMPLES: SplineSample[] = (() => {
     const len = Math.hypot(dx, dy) || 1;
     const tx = dx / len;
     const ty = dy / len;
-    // Clockwise path in screen coords (Y down): outward normal is (ty, -tx)
     samples.push({
       x: cur[0],
       y: cur[1],
@@ -523,7 +527,6 @@ const LOOP_SAMPLES: SplineSample[] = (() => {
   const last = rawPts[rawPts.length - 1];
   const first = rawPts[0];
   const totalLen = accum + Math.hypot(first[0] - last[0], first[1] - last[1]);
-  // Normalize s to [0, 1)
   for (const smp of samples) {
     smp.s /= totalLen;
   }
@@ -541,14 +544,13 @@ export const ORGANIC_LOOP_SVG_PATH: string = (() => {
 })();
 
 /**
- * Projects any meter position along the 7,200 m continuous winding railway onto the SVG map.
+ * Projects any meter position along the 14,400 m continuous winding railway onto the SVG map.
  */
 export function getRingChartCoords(
   meters: number,
   normalOffset = 0
 ): { x: number; y: number; nx: number; ny: number; tx: number; ty: number } {
   const frac = wrapMeters(meters) / LOOP_CIRCUMFERENCE_METERS;
-  // Binary search in LOOP_SAMPLES by normalized arc-length s
   let lo = 0;
   let hi = LOOP_SAMPLES.length - 1;
   while (lo < hi) {
@@ -584,61 +586,61 @@ export function getWaveZombieCount(wave: number): number {
   return 10 + Math.max(0, wave - 1) * 4;
 }
 
-// 5 Major Wasteland Rivers & Railway Bridges placed cleanly between stations
+// 5 Bright Sparkling Countryside Rivers & Railway Bridges placed cleanly between stations
 export const RIVER_CROSSINGS: RiverCrossingDefinition[] = [
   {
     id: 'millbrook_canal',
-    name: 'Millbrook Canal River',
-    distanceMeters: 575,
-    worldX: 575 * PIXELS_PER_METER,
-    widthPx: 250,
+    name: 'Millbrook Stream',
+    distanceMeters: 1150,
+    worldX: 1150 * PIXELS_PER_METER,
+    widthPx: 270,
     bridgeStyle: 'stone',
-    waterColor: '#24414B',
-    shallowColor: '#365C68',
+    waterColor: '#2E84B2',
+    shallowColor: '#56AED4',
     angleOffset: 0.12,
   },
   {
     id: 'redwater_gorge',
-    name: 'Redwater Gorge River',
-    distanceMeters: 1790,
-    worldX: 1790 * PIXELS_PER_METER,
-    widthPx: 320,
+    name: 'Redwater River',
+    distanceMeters: 3580,
+    worldX: 3580 * PIXELS_PER_METER,
+    widthPx: 340,
     bridgeStyle: 'truss',
-    waterColor: '#3C3230',
-    shallowColor: '#56433E',
+    waterColor: '#2A7A9E',
+    shallowColor: '#4BA4C4',
     angleOffset: -0.15,
   },
   {
     id: 'coal_creek',
-    name: 'Coal Creek Ravine',
-    distanceMeters: 2680,
-    worldX: 2680 * PIXELS_PER_METER,
-    widthPx: 230,
+    name: 'Meadow Creek',
+    distanceMeters: 5360,
+    worldX: 5360 * PIXELS_PER_METER,
+    widthPx: 250,
     bridgeStyle: 'trestle',
-    waterColor: '#253942',
-    shallowColor: '#35505C',
+    waterColor: '#328DB8',
+    shallowColor: '#5CB8DC',
     angleOffset: 0.1,
   },
   {
     id: 'hope_river',
     name: 'Hope Valley River',
-    distanceMeters: 4000,
-    worldX: 4000 * PIXELS_PER_METER,
-    widthPx: 340,
+    distanceMeters: 8000,
+    worldX: 8000 * PIXELS_PER_METER,
+    widthPx: 360,
     bridgeStyle: 'steel',
-    waterColor: '#224552',
-    shallowColor: '#356878',
+    waterColor: '#2B83AE',
+    shallowColor: '#51AFD6',
     angleOffset: -0.09,
   },
   {
     id: 'blackwater_rapids',
-    name: 'Blackwater Rapids',
-    distanceMeters: 5830,
-    worldX: 5830 * PIXELS_PER_METER,
-    widthPx: 290,
+    name: 'Silver Rapids',
+    distanceMeters: 11660,
+    worldX: 11660 * PIXELS_PER_METER,
+    widthPx: 310,
     bridgeStyle: 'truss',
-    waterColor: '#1E333E',
-    shallowColor: '#2E4D5C',
+    waterColor: '#2779A5',
+    shallowColor: '#4BA6CC',
     angleOffset: 0.14,
   },
 ];
@@ -688,13 +690,13 @@ export const LOCATIONS: Record<LocationId, MapLocationDefinition> = {
   ashford_siding: makeLocation({
     id: 'ashford_siding',
     name: 'Ashford Signal Box',
-    subtitle: '360 m · Rail Outpost',
+    subtitle: '720 m · Rail Outpost',
     kind: 'outpost',
-    distanceMeters: 360,
-    groundTint: '#2E2B27',
-    dustTint: '#3A3530',
+    distanceMeters: 720,
+    groundTint: '#5E8F49',
+    dustTint: '#72A658',
     description:
-      'A weathered brick signal box along the northern ridge. A stranded rail surveyor signals from the timber platform.',
+      'A sunlit red-brick signal box nestled among grassy hills. A stranded route surveyor waves from the timber siding.',
     npcId: 'survivor',
     npcName: 'Eli Vance',
     npcRole: 'Survivor · Route Navigator',
@@ -702,72 +704,74 @@ export const LOCATIONS: Record<LocationId, MapLocationDefinition> = {
   millbrook_town: makeLocation({
     id: 'millbrook_town',
     name: 'Millbrook Crossing',
-    subtitle: '780 m · Trading Town',
+    subtitle: '1,560 m · Trading Town',
     kind: 'town',
-    distanceMeters: 780,
-    groundTint: '#2B2E28',
-    dustTint: '#383C33',
+    distanceMeters: 1560,
+    groundTint: '#5B9248',
+    dustTint: '#71AB59',
     description:
-      'A fortified timber-mill settlement just past the Millbrook Canal bridge. Pays 800–1,000 coins to haul lumber and grain across the network.',
+      'A bustling timber-mill village bordered by lush pine forests past Millbrook Stream. Walk the town square, trade goods for 800–1,000 coins, and search for torn notes.',
     npcId: 'merchant',
     npcName: 'Clara Finch',
     npcRole: 'Stationmaster · Freight Broker',
     townSpecialtyGoods: ['Milled Timber Beams', 'Sealed Grain Sacks'],
+    paperFragment: 'in the',
   }),
   ironworks_warehouse: makeLocation({
     id: 'ironworks_warehouse',
     name: 'Ironworks Freight Depot',
-    subtitle: '1,180 m · Tier 1 Warehouse',
+    subtitle: '2,360 m · Tier 1 Warehouse',
     kind: 'warehouse',
-    distanceMeters: 1180,
-    groundTint: '#2A2C2A',
-    dustTint: '#363A36',
+    distanceMeters: 2360,
+    groundTint: '#648F4C',
+    dustTint: '#78A45D',
     description:
-      'Padlocked corrugated freight bays stacked with pre-collapse brass fittings, copper wire, and company payroll strongboxes.',
+      'Overrun timber-and-steel freight bays filled with brass fittings and company strongboxes. Team up with Krag on foot to clear 30 infected and claim the haul.',
     warehouseTier: 1,
-    warehouseLootMin: 170,
-    warehouseLootMax: 230,
+    warehouseLootMin: 220,
+    warehouseLootMax: 290,
     warehouseRestockWaves: 2,
   }),
   rustbelt_switchyard: makeLocation({
     id: 'rustbelt_switchyard',
     name: 'Rustbelt Switchyard',
-    subtitle: '1,540 m · Raider Outpost',
+    subtitle: '3,080 m · Raider Outpost',
     kind: 'outpost',
-    distanceMeters: 1540,
-    groundTint: '#312A24',
-    dustTint: '#41352C',
+    distanceMeters: 3080,
+    groundTint: '#67934A',
+    dustTint: '#7CA85D',
     description:
-      'A sprawling eastern junction of derailed boxcars above Redwater Gorge. A seasoned lockbreaker camps beside an oil-drum fire.',
+      'A sunny eastern siding of parked boxcars above Redwater River. A fearless lockbreaker and gunfighter camps by a timber shed.',
     npcId: 'pillager',
     npcName: 'Krag Rusk',
-    npcRole: 'Pillager · Warehouse Raider',
+    npcRole: 'Pillager · Raid Fighter Ally',
   }),
   redwater_town: makeLocation({
     id: 'redwater_town',
     name: 'Redwater Junction',
-    subtitle: '2,040 m · Trading Town',
+    subtitle: '4,080 m · Trading Town',
     kind: 'town',
-    distanceMeters: 2040,
-    groundTint: '#312926',
-    dustTint: '#423632',
+    distanceMeters: 4080,
+    groundTint: '#68914B',
+    dustTint: '#7DA85E',
     description:
-      'An iron-oxide pump town past the Redwater iron truss bridge. Trades heavy copper piping and pressure valves across all 6 towns.',
+      'A riverside waterworks market town with red-tile roofs, stone plazas, and garden lanes. Explore its streets, chat with townsfolk, and haul freight.',
     npcId: 'merchant',
     npcName: 'Tomas Hale',
     npcRole: 'Dispatcher · Waterworks Guild',
     townSpecialtyGoods: ['Copper Pump Tubing', 'Brass Boiler Valves'],
+    paperFragment: 'forests of',
   }),
   signalman_outpost: makeLocation({
     id: 'signalman_outpost',
     name: "Signalman's Shed",
-    subtitle: '2,460 m · Repair Outpost',
+    subtitle: '4,920 m · Repair Outpost',
     kind: 'outpost',
-    distanceMeters: 2460,
-    groundTint: '#292B28',
-    dustTint: '#353933',
+    distanceMeters: 4920,
+    groundTint: '#598D49',
+    dustTint: '#6EA45B',
     description:
-      'A stone locomotive shed before Coal Creek trestle with an overhead hoist manned by a veteran railway mechanic.',
+      'A stone locomotive workshop before Meadow Creek trestle with an overhead gantry manned by a veteran railway mechanic.',
     npcId: 'mechanic',
     npcName: 'Hilda Greaves',
     npcRole: 'Mechanic · Field Repairs',
@@ -775,43 +779,44 @@ export const LOCATIONS: Record<LocationId, MapLocationDefinition> = {
   coalridge_town: makeLocation({
     id: 'coalridge_town',
     name: 'Coalridge Township',
-    subtitle: '2,920 m · Trading Town',
+    subtitle: '5,840 m · Trading Town',
     kind: 'town',
-    distanceMeters: 2920,
-    groundTint: '#262524',
-    dustTint: '#353230',
+    distanceMeters: 5840,
+    groundTint: '#5F8C4C',
+    dustTint: '#75A35F',
     description:
-      'A soot-stained mining town cut into black shale hills. Pays 800–1,000 coins to locomotive crews hauling anthracite coal and smelted ingots.',
+      'A lively hillside mining town surrounded by clover pastures and stone cottages. Walk the main street to meet miners, load coal contracts, and check the notice boards.',
     npcId: 'merchant',
     npcName: 'Gideon Moss',
     npcRole: 'Foreman · Mining Syndicate',
     townSpecialtyGoods: ['Anthracite Coal Crates', 'Smelted Iron Ingots'],
+    paperFragment: 'milbrook',
   }),
   foundry_warehouse: makeLocation({
     id: 'foundry_warehouse',
-    name: 'Old Foundry Cold-Storage',
-    subtitle: '3,360 m · Tier 2 Warehouse',
+    name: 'Old Foundry Storage',
+    subtitle: '6,720 m · Tier 2 Warehouse',
     kind: 'warehouse',
-    distanceMeters: 3360,
-    groundTint: '#2F2724',
-    dustTint: '#3F332E',
+    distanceMeters: 6720,
+    groundTint: '#628E4A',
+    dustTint: '#78A55E',
     description:
-      'Reinforced foundry storage vaults along the southern industrial belt. Heavy shutter gates guard valuable bullion and rail parts.',
+      'Brick foundry storage yards overrun with roaming infected. Fight alongside Krag across the yard and eliminate 30 zombies to secure the bullion crates.',
     warehouseTier: 2,
-    warehouseLootMin: 260,
-    warehouseLootMax: 345,
+    warehouseLootMin: 320,
+    warehouseLootMax: 410,
     warehouseRestockWaves: 2,
   }),
   hopetown: makeLocation({
     id: 'hopetown',
     name: 'HopeTown',
-    subtitle: '3,740 m · Sheltered Sanctuary',
+    subtitle: '7,480 m · Sheltered Sanctuary',
     kind: 'hopetown',
-    distanceMeters: 3740,
-    groundTint: '#2A2C2E',
-    dustTint: '#393C3F',
+    distanceMeters: 7480,
+    groundTint: '#5A8E4D',
+    dustTint: '#70A660',
     description:
-      'A scarred civilian refuge overlooking Hope Valley River. Its outer blast walls lie shattered from past sieges, and townspeople hide inside concrete bunkers—yet every day they pool brass coins and relief goods for friendly locomotives.',
+      'A green-valley civilian refuge overlooking Hope Valley River. Its outer fences and sandbag walls were shattered by recent zombie attacks, so families shelter inside concrete halls while sharing daily coins and goods.',
     npcId: 'warden',
     npcName: 'Mayor Evelyn Brooks',
     npcRole: 'HopeTown Warden · Daily Supplies',
@@ -819,116 +824,119 @@ export const LOCATIONS: Record<LocationId, MapLocationDefinition> = {
   bramblewood_town: makeLocation({
     id: 'bramblewood_town',
     name: 'Bramblewood Halt',
-    subtitle: '4,260 m · Trading Town',
+    subtitle: '8,520 m · Trading Town',
     kind: 'town',
-    distanceMeters: 4260,
-    groundTint: '#272C26',
-    dustTint: '#343D33',
+    distanceMeters: 8520,
+    groundTint: '#54914A',
+    dustTint: '#6AA95D',
     description:
-      'A terraced greenhouse village across the Hope Valley steel bridge. Exports filtered water barrels and medicinal herb chests.',
+      'A sunlit botanical garden village full of glasshouses, flowerbeds, and apothecary stalls across the Hope Valley bridge.',
     npcId: 'merchant',
     npcName: 'Nadia Okafor',
     npcRole: 'Merchant · Apothecary Yard',
     townSpecialtyGoods: ['Medicinal Herb Chests', 'Filtered Water Casks'],
+    paperFragment: 'may lie',
   }),
   cinder_warehouse: makeLocation({
     id: 'cinder_warehouse',
-    name: 'Cinder Ridge Freight Yard',
-    subtitle: '4,620 m · Tier 2 Warehouse',
+    name: 'Hillcrest Freight Yard',
+    subtitle: '9,240 m · Tier 2 Warehouse',
     kind: 'warehouse',
-    distanceMeters: 4620,
-    groundTint: '#2D2826',
-    dustTint: '#3D3532',
+    distanceMeters: 9240,
+    groundTint: '#63924B',
+    dustTint: '#78A95E',
     description:
-      'High-ground freight sidings overlooking ash ravines. Sealed supply wagons hold salvageable brass, shells, and boiler valves.',
+      'High-meadow freight warehouses stocked with brass valves and sealed supply wagons. Enter on foot with Krag and defeat 30 zombies to win the raid.',
     warehouseTier: 2,
-    warehouseLootMin: 320,
-    warehouseLootMax: 410,
+    warehouseLootMin: 370,
+    warehouseLootMax: 465,
     warehouseRestockWaves: 2,
   }),
   grand_trainyard: makeLocation({
     id: 'grand_trainyard',
     name: 'Grand Iron Trainyard',
-    subtitle: '4,960 m · Heavy Locomotive Depot',
+    subtitle: '9,920 m · Heavy Locomotive Depot',
     kind: 'trainyard',
-    distanceMeters: 4960,
-    groundTint: '#26282C',
-    dustTint: '#35383E',
+    distanceMeters: 9920,
+    groundTint: '#5D8A4E',
+    dustTint: '#71A160',
     description:
-      'A massive surviving railway roundhouse with an iron turntable and gantry cranes. Purchase late-game locomotives—the E1 (Gray), Caledonian 812 Class, and GWR Pannier Tank—for serious coin.',
+      'A grand country railway roundhouse with an active iron turntable and gantry cranes. Purchase the E1 (Gray), Caledonian 812 Class, and GWR Pannier Tank.',
     npcId: 'trainmaster',
     npcName: 'Master Owen Bell',
     npcRole: 'Chief Wright · Locomotive Dealer',
   }),
   ordnance_outpost: makeLocation({
     id: 'ordnance_outpost',
-    name: 'Ordnance Bunker',
-    subtitle: '5,290 m · Military Outpost',
+    name: 'Ordnance Watchpost',
+    subtitle: '10,580 m · Guard Outpost',
     kind: 'outpost',
-    distanceMeters: 5290,
-    groundTint: '#27282A',
-    dustTint: '#35373B',
+    distanceMeters: 10580,
+    groundTint: '#5C8D4A',
+    dustTint: '#70A35D',
     description:
-      'A reinforced artillery casemate along the western highland bend. A former railway armorer maintains spare magazines and rapid-load racks.',
+      'A stone militia guardhouse on the western highland meadows. A seasoned armorer maintains spare magazines and rapid-load racks.',
     npcId: 'ordnance',
     npcName: 'Sgt. Victor Korr',
     npcRole: 'Armorer · Reload & Damage Crew',
   }),
   saltflats_town: makeLocation({
     id: 'saltflats_town',
-    name: 'Saltflats Market',
-    subtitle: '5,600 m · Trading Town',
+    name: 'Sunmeadow Market',
+    subtitle: '11,200 m · Trading Town',
     kind: 'town',
-    distanceMeters: 5600,
-    groundTint: '#302E29',
-    dustTint: '#423E36',
+    distanceMeters: 11200,
+    groundTint: '#6D994B',
+    dustTint: '#82B05E',
     description:
-      'A windswept alkali rail bazaar before Blackwater Rapids where dry-cured rations and industrial salt sacks are loaded onto freight cars.',
+      'A bright open-air country bazaar bordered by golden wheat fields before Silver Rapids. Stroll past market stalls, speak with vendors, and couple freight cars.',
     npcId: 'merchant',
     npcName: 'Marek Novak',
-    npcRole: 'Broker · Saltflats Exchange',
-    townSpecialtyGoods: ['Cured Ration Tins', 'Industrial Salt Sacks'],
+    npcRole: 'Broker · Sunmeadow Exchange',
+    townSpecialtyGoods: ['Cured Ration Tins', 'Artisan Salt Sacks'],
+    paperFragment: 'an axe?',
   }),
   blackwater_warehouse: makeLocation({
     id: 'blackwater_warehouse',
-    name: 'Blackwater Munitions Vault',
-    subtitle: '6,060 m · Tier 3 Warehouse',
+    name: 'Silver Rapids Vault',
+    subtitle: '12,120 m · Tier 3 Warehouse',
     kind: 'warehouse',
-    distanceMeters: 6060,
-    groundTint: '#25292E',
-    dustTint: '#323840',
+    distanceMeters: 12120,
+    groundTint: '#578B4B',
+    dustTint: '#6CA25F',
     description:
-      'An armored military railhead bunker past the Blackwater truss bridge. Stores the largest war-chest coin haul and full ordnance restocks.',
+      'A heavily stocked stone munitions depot past Silver Rapids bridge. Clear 30 infected alongside Krag for the richest raid payday on the line.',
     warehouseTier: 3,
-    warehouseLootMin: 440,
-    warehouseLootMax: 550,
+    warehouseLootMin: 480,
+    warehouseLootMax: 600,
     warehouseRestockWaves: 3,
   }),
   pinecrest_town: makeLocation({
     id: 'pinecrest_town',
     name: 'Pinecrest Depot',
-    subtitle: '6,440 m · Trading Town',
+    subtitle: '12,880 m · Trading Town',
     kind: 'town',
-    distanceMeters: 6440,
-    groundTint: '#272C29',
-    dustTint: '#353D39',
+    distanceMeters: 12880,
+    groundTint: '#53894A',
+    dustTint: '#689F5C',
     description:
-      'A highland logging and machine-tool town perched on the northwest ridge. Contracts high-paying deliveries of refined oil and precision gauges.',
+      'A vibrant highland logging and toolmaking village perched among tall evergreens. Explore the timber square, meet craftsmen, and search for the final note.',
     npcId: 'merchant',
     npcName: 'Eleanor Ward',
     npcRole: 'Factor · Ridge Machine Works',
     townSpecialtyGoods: ['Refined Lubricant Oil', 'Precision Brass Tools'],
+    paperFragment: 'need wood',
   }),
   clinic_outpost: makeLocation({
     id: 'clinic_outpost',
     name: 'St. Jude Field Clinic',
-    subtitle: '6,820 m · Medical Outpost',
+    subtitle: '13,640 m · Medical Outpost',
     kind: 'outpost',
-    distanceMeters: 6820,
-    groundTint: '#282C2D',
-    dustTint: '#363C3E',
+    distanceMeters: 13640,
+    groundTint: '#5D914E',
+    dustTint: '#72A761',
     description:
-      'A converted whitewashed hospital carriage tucked just west of the northern railhead. A wasteland medic patches hulls and crews alike.',
+      'A bright whitewashed countryside clinic carriage tucked among wildflowers just west of the northern railhead.',
     npcId: 'medic',
     npcName: 'Dr. Mara Lind',
     npcRole: 'Field Medic · Auto-Repair Crew',
@@ -968,8 +976,8 @@ export function calculateCargoPayout(
   const a = LOCATIONS[originId].distanceMeters;
   const b = LOCATIONS[destinationId].distanceMeters;
   const dist = Math.abs(signedRingDeltaMeters(a, b));
-  // Shortest distance on a 7200m continuous loop maps cleanly to 800..1000 Coins
-  const ratio = Math.max(0, Math.min(1, (dist - 800) / 2800));
+  // Shortest distance on a 14,400m continuous loop maps cleanly to 800..1000 Coins
+  const ratio = Math.max(0, Math.min(1, (dist - 1600) / 5600));
   return Math.round((800 + ratio * 200) / 10) * 10;
 }
 
@@ -1038,8 +1046,6 @@ export function getLocomotiveMaxForwardPxPerSec(
   locomotiveId: LocomotiveId,
   steamBoilerLevel: number
 ): number {
-  const kmh = getLocomotiveMaxSpeedKmh(locomotiveId, steamBoilerLevel);
-  // 78 km/h ~= 330 px/s; 230 km/h ~= 973 px/s -> let's map cleanly with slight high-speed curve so 230 km/h feels blazing fast yet controllable!
   if (LOCOMOTIVES[locomotiveId].maxSpeedKmhOverride !== null) {
     return 760 + steamBoilerLevel * 24;
   }

@@ -7,6 +7,7 @@ import {
   PlayIcon,
   RotateCcwIcon,
   SaveIcon,
+  TrainIcon,
   WrenchIcon,
 } from './Icons';
 
@@ -17,6 +18,7 @@ interface PauseOverlayProps {
   onSaveSlot: (slotId: string, label: string) => void;
   onReturnToTitle: () => void;
   onRestart: () => void;
+  onExitExploration?: () => void;
 }
 
 export function PauseOverlay({
@@ -26,6 +28,7 @@ export function PauseOverlay({
   onSaveSlot,
   onReturnToTitle,
   onRestart,
+  onExitExploration,
 }: PauseOverlayProps) {
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const activeLoco = LOCOMOTIVES[hud.locomotiveId];
@@ -85,14 +88,27 @@ export function PauseOverlay({
             <span>Resume</span>
           </button>
 
-          <button
-            type="button"
-            onClick={onOpenWorkshop}
-            className="inline-flex items-center justify-center gap-2 rounded-md border border-[#F2EDE4]/15 bg-[#242220] px-5 py-2.5 text-sm font-medium text-[#F2EDE4] transition-colors hover:border-[#E89020]/50 cursor-pointer"
-          >
-            <WrenchIcon className="h-4 w-4" />
-            <span>Open Workshop</span>
-          </button>
+          {hud.playMode !== 'TRAIN' && onExitExploration && (
+            <button
+              type="button"
+              onClick={onExitExploration}
+              className="inline-flex items-center justify-center gap-2 rounded-md border border-[#E89020]/45 bg-[#252018] px-5 py-2.5 text-sm font-semibold text-[#F5BE49] transition-colors hover:border-[#E89020] cursor-pointer"
+            >
+              <TrainIcon className="h-4 w-4" />
+              <span>Return to Locomotive</span>
+            </button>
+          )}
+
+          {hud.playMode === 'TRAIN' && (
+            <button
+              type="button"
+              onClick={onOpenWorkshop}
+              className="inline-flex items-center justify-center gap-2 rounded-md border border-[#F2EDE4]/15 bg-[#242220] px-5 py-2.5 text-sm font-medium text-[#F2EDE4] transition-colors hover:border-[#E89020]/50 cursor-pointer"
+            >
+              <WrenchIcon className="h-4 w-4" />
+              <span>Open Workshop</span>
+            </button>
+          )}
 
           <button
             type="button"

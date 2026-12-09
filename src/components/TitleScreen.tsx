@@ -137,7 +137,7 @@ export function TitleScreen({
             <span aria-hidden="true" className="text-[#E89020]">
               ·
             </span>
-            <span>Wasteland Railway Survival</span>
+            <span>Countryside Railway Survival</span>
           </div>
 
           <h1
@@ -148,10 +148,11 @@ export function TitleScreen({
           </h1>
 
           <p className="mt-5 max-w-xl text-base leading-relaxed text-[#CFC6B8]">
-            Steam across a continuous 7,200 m wasteland trunk line spanning five
-            river bridges, six trading towns, HopeTown, and the Grand Iron
-            Trainyard. Couple freight cars for brass coin, bolt nine dreadnought
-            weapons onto your chassis, and upgrade into late-game locomotives.
+            Steam across a sunlit 14,400 m green valley trunk loop spanning five
+            sparkling river bridges, six walkable trading towns, HopeTown, and
+            the Grand Iron Trainyard. Explore towns on foot to meet locals and
+            piece together six torn papers, fight alongside Krag in 30-zombie
+            warehouse raids, and upgrade into late-game locomotives.
           </p>
 
           {/* Primary CTAs */}
@@ -236,9 +237,9 @@ export function TitleScreen({
                 </dd>
               </div>
               <div className="flex items-baseline justify-between gap-3">
-                <dt className="text-[#AEA496]">Map / Interact</dt>
+                <dt className="text-[#AEA496]">Map / Notes / Interact</dt>
                 <dd className="font-mono text-xs font-semibold text-[#F2EDE4]">
-                  M / E
+                  M / N / E
                 </dd>
               </div>
               <div className="flex items-baseline justify-between gap-3">
