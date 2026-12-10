@@ -55,7 +55,7 @@ export interface ExploreNpc {
   shirtColor: string;
   hatColor: string;
   dialogue: string;
-  actionKind?: 'open_freight' | 'heal_player' | 'none';
+  actionKind?: 'open_freight' | 'heal_player' | 'open_foundry' | 'open_workshop' | 'none';
   actionLabel?: string;
 }
 
@@ -98,6 +98,57 @@ export interface RaidLayout {
   floorRect: { x: number; y: number; w: number; h: number };
   spawnDoors: Array<{ x: number; y: number; label: string }>;
   obstacles: ExploreObstacle[];
+}
+
+export type ForestNodeKind = 'pine' | 'oak' | 'stone' | 'iron_vein' | 'gold_vein';
+
+export interface ForestResourceNode {
+  id: number;
+  kind: ForestNodeKind;
+  x: number;
+  y: number;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  hitFlash: number;
+  depleted: boolean;
+  respawnTimer: number;
+}
+
+export interface ForestLayout {
+  name: string;
+  width: number;
+  height: number;
+  spawnX: number;
+  spawnY: number;
+  exitRect: { x: number; y: number; w: number; h: number };
+  axeStump: { x: number; y: number };
+  spawnEdges: Array<{ x: number; y: number }>;
+  nodes: ForestResourceNode[];
+  obstacles: ExploreObstacle[];
+}
+
+export interface FoundryPadSpot {
+  padIndex: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  label: string;
+}
+
+export interface HopeTownFoundryLayout {
+  name: string;
+  width: number;
+  height: number;
+  spawnX: number;
+  spawnY: number;
+  exitRect: { x: number; y: number; w: number; h: number };
+  anvilSpot: { x: number; y: number; radius: number };
+  pads: FoundryPadSpot[];
+  paths: ExplorePathRect[];
+  obstacles: ExploreObstacle[];
+  npcs: ExploreNpc[];
 }
 
 export function buildTownLayout(locId: LocationId): TownLayout {
@@ -735,6 +786,210 @@ export function buildRaidLayout(locId: LocationId): RaidLayout {
       { x: 1350, y: 730, label: 'Southeast Gate' },
     ],
     obstacles,
+  };
+}
+
+export function buildMillbrookForestLayout(): ForestLayout {
+  const width = 1920;
+  const height = 1380;
+  const nodes: ForestResourceNode[] = [];
+  let nid = 1;
+
+  // Lush Pine & Oak timber groves across the lower & mid woodland
+  const treeSpots: Array<[number, number, 'pine' | 'oak']> = [
+    [240, 1020, 'pine'], [360, 940, 'oak'], [290, 810, 'pine'], [460, 850, 'pine'],
+    [560, 990, 'oak'], [650, 860, 'pine'], [210, 650, 'oak'], [370, 620, 'pine'],
+    [520, 680, 'oak'], [690, 690, 'pine'], [820, 930, 'pine'], [1140, 940, 'oak'],
+    [1280, 1020, 'pine'], [1420, 910, 'oak'], [1580, 980, 'pine'], [1690, 850, 'oak'],
+    [1310, 770, 'pine'], [1480, 740, 'pine'], [1660, 690, 'oak'], [1190, 660, 'oak'],
+    [770, 560, 'pine'], [1150, 540, 'pine'], [270, 480, 'pine'], [430, 490, 'oak'],
+    [1460, 510, 'oak'], [1660, 500, 'pine'], [610, 510, 'pine'], [1310, 480, 'pine'],
+  ];
+
+  for (const [x, y, kind] of treeSpots) {
+    nodes.push({
+      id: nid++,
+      kind,
+      x,
+      y,
+      radius: kind === 'oak' ? 28 : 25,
+      hp: kind === 'oak' ? 90 : 75,
+      maxHp: kind === 'oak' ? 90 : 75,
+      hitFlash: 0,
+      depleted: false,
+      respawnTimer: 0,
+    });
+  }
+
+  // Northern Rocky Ridge: Stone Boulders, Iron Ore Veins, and Deep Gold Ore Veins!
+  const rockSpots: Array<[number, number, 'stone' | 'iron_vein' | 'gold_vein']> = [
+    [320, 340, 'stone'], [470, 300, 'stone'], [640, 355, 'stone'], [820, 340, 'stone'],
+    [1080, 345, 'stone'], [1250, 320, 'stone'], [1450, 350, 'stone'], [1620, 310, 'stone'],
+    [250, 210, 'iron_vein'], [550, 225, 'iron_vein'], [770, 200, 'iron_vein'],
+    [1160, 215, 'iron_vein'], [1390, 225, 'iron_vein'], [1670, 195, 'iron_vein'],
+    [400, 145, 'gold_vein'], [960, 155, 'gold_vein'], [1520, 145, 'gold_vein'],
+    [960, 270, 'iron_vein'],
+  ];
+
+  for (const [x, y, kind] of rockSpots) {
+    const maxHp = kind === 'gold_vein' ? 150 : kind === 'iron_vein' ? 115 : 85;
+    nodes.push({
+      id: nid++,
+      kind,
+      x,
+      y,
+      radius: kind === 'gold_vein' ? 30 : 27,
+      hp: maxHp,
+      maxHp,
+      hitFlash: 0,
+      depleted: false,
+      respawnTimer: 0,
+    });
+  }
+
+  return {
+    name: 'Millbrook Pine Forest',
+    width,
+    height,
+    spawnX: 960,
+    spawnY: 1185,
+    exitRect: { x: 850, y: 1245, w: 220, h: 80 },
+    axeStump: { x: 960, y: 740 },
+    spawnEdges: [
+      { x: 110, y: 360 },
+      { x: 110, y: 740 },
+      { x: 110, y: 1080 },
+      { x: 1810, y: 360 },
+      { x: 1810, y: 740 },
+      { x: 1810, y: 1080 },
+      { x: 520, y: 95 },
+      { x: 960, y: 95 },
+      { x: 1400, y: 95 },
+    ],
+    nodes,
+    obstacles: [
+      // Old abandoned logger cabin & timber wagon for forest storytelling & tactical cover
+      {
+        x: 680,
+        y: 1085,
+        w: 110,
+        h: 72,
+        kind: 'house',
+        label: 'Old Logger Shack',
+        roofColor: '#7A4C32',
+        wallColor: '#C4A67C',
+        solid: true,
+        blocksBullets: true,
+      },
+      {
+        x: 1235,
+        y: 1090,
+        w: 84,
+        h: 40,
+        kind: 'wagon',
+        solid: true,
+        blocksBullets: false,
+      },
+    ],
+  };
+}
+
+export function buildHopeTownFoundryLayout(): HopeTownFoundryLayout {
+  const width = 1600;
+  const height = 1160;
+
+  const paths: ExplorePathRect[] = [
+    // Main approach from HopeTown railway gate through shelters into the industrial back yard
+    { x: 720, y: 690, w: 160, h: 370, color: '#B7AA92' },
+    // Wide cobblestone back foundry plaza behind HopeTown shelters
+    { x: 190, y: 180, w: 1220, h: 520, color: '#9F9689' },
+    // Side ore cart rails leading to the molding anvil
+    { x: 720, y: 180, w: 160, h: 520, color: '#AEA496' },
+  ];
+
+  const pads: FoundryPadSpot[] = [
+    { padIndex: 0, x: 380, y: 310, w: 220, h: 155, label: 'Foundry Pad 1' },
+    { padIndex: 1, x: 1220, y: 310, w: 220, h: 155, label: 'Foundry Pad 2' },
+    { padIndex: 2, x: 380, y: 545, w: 220, h: 155, label: 'Foundry Pad 3' },
+    { padIndex: 3, x: 1220, y: 545, w: 220, h: 155, label: 'Foundry Pad 4' },
+  ];
+
+  const obstacles: ExploreObstacle[] = [
+    // Front HopeTown Concrete Shelters flanking the passage into the Back Foundry Yard
+    {
+      x: 410,
+      y: 845,
+      w: 240,
+      h: 112,
+      kind: 'hall',
+      label: 'HopeTown Shelter West',
+      roofColor: '#56646B',
+      wallColor: '#8B959B',
+      solid: true,
+    },
+    {
+      x: 1190,
+      y: 845,
+      w: 240,
+      h: 112,
+      kind: 'hall',
+      label: 'HopeTown Shelter East',
+      roofColor: '#56646B',
+      wallColor: '#8B959B',
+      solid: true,
+    },
+    // Backlot coal hoppers & supply crates
+    { x: 170, y: 730, w: 58, h: 58, kind: 'crate', solid: true },
+    { x: 1430, y: 730, w: 58, h: 58, kind: 'crate', solid: true },
+    { x: 130, y: 240, w: 46, h: 46, kind: 'tree', solid: true },
+    { x: 1470, y: 240, w: 46, h: 46, kind: 'tree', solid: true },
+  ];
+
+  const npcs: ExploreNpc[] = [
+    {
+      id: 'hopetown_smelter',
+      name: 'Garrett Cole',
+      role: 'Master Foundry Smelter',
+      x: 880,
+      y: 445,
+      homeX: 880,
+      homeY: 445,
+      shirtColor: '#8B3E28',
+      hatColor: '#4A3B31',
+      dialogue:
+        '"Welcome to HopeTown\'s Back Foundry Yard! Build up to four furnaces on the stone pads behind the shelters, feed them Millbrook Wood, Stone, Iron Ore, and Gold Ore, then pour molten metal into dreadnought molds at my anvil."',
+      actionKind: 'open_foundry',
+      actionLabel: 'Open Foundry & Molding Console',
+    },
+    {
+      id: 'hopetown_mayor_back',
+      name: 'Mayor Evelyn Brooks',
+      role: 'HopeTown Warden',
+      x: 685,
+      y: 745,
+      homeX: 685,
+      homeY: 745,
+      shirtColor: '#2E6B7E',
+      hatColor: '#D6B97A',
+      dialogue:
+        '"We cleared the entire rear yard behind the concrete shelters for your heavy foundries. With molten iron and steel flowing here, your locomotive will become an unstoppable armored fortress!"',
+      actionKind: 'open_foundry',
+      actionLabel: 'Manage Foundries & Molds',
+    },
+  ];
+
+  return {
+    name: 'HopeTown Back Foundry Yard',
+    width,
+    height,
+    spawnX: 800,
+    spawnY: 965,
+    exitRect: { x: 690, y: 1030, w: 220, h: 78 },
+    anvilSpot: { x: 800, y: 420, radius: 52 },
+    pads,
+    paths,
+    obstacles,
+    npcs,
   };
 }
 

@@ -4,10 +4,13 @@ import {
   FileTextIcon,
   FlameIcon,
   HeartIcon,
+  LampIcon,
   LockIcon,
   MapIcon,
+  MoonIcon,
   PauseIcon,
   ShieldIcon,
+  SunIcon,
   TrainIcon,
   TruckIcon,
   UserIcon,
@@ -17,27 +20,42 @@ import {
 } from './Icons';
 import {
   getMaxTrainUpgradeLevel,
+  getTrainUpgradeCost,
+  getWeaponUpgradeCost,
   LOCATIONS,
   LOCOMOTIVES,
+  MAX_WEAPON_LEVEL,
   signedRingDeltaMeters,
   TRADING_TOWN_IDS,
   TRAIN_UPGRADE_ORDER,
-  TRAIN_UPGRADES,
   WEAPON_ORDER,
   WEAPONS,
 } from '../game/catalog';
-import type { HudSnapshot, WeaponId } from '../game/types';
+import {
+  AXE_TIERS,
+  PICKAXE_TIERS,
+  RESOURCE_META,
+  RESOURCE_ORDER,
+} from '../game/crafting';
+import type {
+  ExploreToolMode,
+  HudSnapshot,
+  WeaponId,
+} from '../game/types';
 
 interface GameHudProps {
   hud: HudSnapshot;
   muted: boolean;
   onToggleMute: () => void;
+  onToggleLights: () => void;
   onOpenWorkshop: () => void;
+  onOpenFoundry: () => void;
   onOpenMap: () => void;
   onOpenNotes: () => void;
   onOpenInteract: () => void;
   onTogglePause: () => void;
   onSelectWeapon: (id: WeaponId) => void;
+  onSelectToolMode: (mode: ExploreToolMode) => void;
   onTriggerSteam: () => void;
   onSkipCooldown: () => void;
   onExitExploration: () => void;
@@ -56,12 +74,15 @@ export function GameHud({
   hud,
   muted,
   onToggleMute,
+  onToggleLights,
   onOpenWorkshop,
+  onOpenFoundry,
   onOpenMap,
   onOpenNotes,
   onOpenInteract,
   onTogglePause,
   onSelectWeapon,
+  onSelectToolMode,
   onTriggerSteam,
   onSkipCooldown,
   onExitExploration,
@@ -70,6 +91,17 @@ export function GameHud({
 }: GameHudProps) {
   const paperCount = hud.collectedPaperTowns.length;
   const paperTotal = TRADING_TOWN_IDS.length;
+  const isNightPhase = hud.dayPhase === 'NIGHT' || hud.dayPhase === 'DUSK';
+  const timeColorClass =
+    hud.dayPhase === 'NIGHT'
+      ? 'text-[#9AC6FF]'
+      : hud.dayPhase === 'DUSK'
+        ? 'text-[#C5AEF7]'
+        : hud.dayPhase === 'GOLDEN'
+          ? 'text-[#FFA64D]'
+          : hud.dayPhase === 'DAWN'
+            ? 'text-[#F7B98A]'
+            : 'text-[#F5D67B]';
 
   // =========================================================================
   // TOWN EXPLORATION HUD
@@ -108,7 +140,7 @@ export function GameHud({
               </div>
             </div>
 
-            {/* Top-Center: Walk / Interact Guide */}
+            {/* Top-Center: Walk / Interact Guide + Live Time of Day */}
             <div className="pointer-events-auto flex flex-col items-center gap-2">
               <div className="flex flex-wrap items-center justify-center gap-3 rounded-md border border-[#6BE694]/35 bg-[#181615]/90 px-4 py-2 text-xs text-[#E5DFD5] backdrop-blur-sm">
                 <span className="font-semibold text-[#6BE694]">
@@ -117,11 +149,20 @@ export function GameHud({
                 <span aria-hidden="true" className="text-[#6E675E]">
                   ·
                 </span>
-                <span>WASD / Arrows to Walk</span>
+                <span className={`inline-flex items-center gap-1 font-mono font-semibold tabular-nums ${timeColorClass}`}>
+                  {isNightPhase ? (
+                    <MoonIcon className="h-3.5 w-3.5" />
+                  ) : (
+                    <SunIcon className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {hud.clockText} {hud.timeOfDayLabel}
+                  </span>
+                </span>
                 <span aria-hidden="true" className="text-[#6E675E]">
                   ·
                 </span>
-                <span>E to Talk or Pick Up Paper</span>
+                <span>WASD Walk · E Talk / Pick Up</span>
               </div>
 
               {hud.explorePrompt && !hud.activeDialogue && (
@@ -131,8 +172,22 @@ export function GameHud({
               )}
             </div>
 
-            {/* Top-Right: Notes, Return to Train, Mute, Pause */}
+            {/* Top-Right: Lantern, Notes, Return to Train, Mute, Pause */}
             <div className="pointer-events-auto flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onToggleLights}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  hud.trainLightsOn
+                    ? 'border border-[#F5BE49]/60 bg-[#2C2416]/94 text-[#FFE08A]'
+                    : 'border border-[#F2EDE4]/15 bg-[#181615]/88 text-[#CFC6B8] hover:border-[#E89020]/50'
+                }`}
+                title="Toggle Railway Lantern (L)"
+              >
+                <LampIcon className="h-4 w-4" />
+                <span>{hud.trainLightsOn ? 'Lantern On' : 'Lantern Off'}</span>
+              </button>
+
               <button
                 type="button"
                 onClick={onOpenNotes}
@@ -298,13 +353,21 @@ export function GameHud({
 
             {/* Top-Center: Raid Target Progress (Kill 30 Zombies) */}
             <div className="pointer-events-auto flex flex-col items-center gap-2">
-              <div className="w-80 rounded-md border border-[#E89020]/45 bg-[#181615]/92 px-4 py-2.5 backdrop-blur-sm">
+              <div className="w-84 rounded-md border border-[#E89020]/45 bg-[#181615]/92 px-4 py-2.5 backdrop-blur-sm">
                 <div className="flex items-center justify-between gap-3 text-xs">
                   <span className="font-display text-base font-bold text-[#F6F2EA]">
                     {hud.exploreLocationName || 'Warehouse Raid'}
                   </span>
+                  <span className={`inline-flex items-center gap-1 font-mono text-[11px] font-semibold tabular-nums ${timeColorClass}`}>
+                    {isNightPhase ? (
+                      <MoonIcon className="h-3 w-3" />
+                    ) : (
+                      <SunIcon className="h-3 w-3" />
+                    )}
+                    <span>{hud.clockText}</span>
+                  </span>
                   <span className="font-mono text-sm font-bold text-[#F5BE49] tabular-nums">
-                    {hud.raidKills} / {hud.raidTargetKills} Zombies
+                    {hud.raidKills} / {hud.raidTargetKills}
                   </span>
                 </div>
                 <div className="mt-1.5 h-2 w-full overflow-hidden rounded-sm bg-[#2B2825]">
@@ -316,8 +379,22 @@ export function GameHud({
               </div>
             </div>
 
-            {/* Top-Right: Retreat to Train, Mute, Pause */}
+            {/* Top-Right: Flashlight, Retreat to Train, Mute, Pause */}
             <div className="pointer-events-auto flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onToggleLights}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  hud.trainLightsOn
+                    ? 'border border-[#F5BE49]/60 bg-[#2C2416]/94 text-[#FFE08A]'
+                    : 'border border-[#F2EDE4]/15 bg-[#181615]/88 text-[#CFC6B8] hover:border-[#E89020]/50'
+                }`}
+                title="Toggle Tactical Flashlight (L)"
+              >
+                <LampIcon className="h-4 w-4" />
+                <span>{hud.trainLightsOn ? 'Light On' : 'Light Off'}</span>
+              </button>
+
               <button
                 type="button"
                 onClick={onExitExploration}
@@ -482,6 +559,475 @@ export function GameHud({
   }
 
   // =========================================================================
+  // MILLBROOK FOREST EXPEDITION HUD (Chop, Mine & Fight with Invincible Crew)
+  // =========================================================================
+  if (hud.playMode === 'FOREST_EXPLORE') {
+    const pHpRatio =
+      hud.playerMaxHp > 0
+        ? Math.max(0, Math.min(1, hud.playerHp / hud.playerMaxHp))
+        : 0;
+    const pHpColor =
+      pHpRatio > 0.55
+        ? 'bg-[#3C9A6E]'
+        : pHpRatio > 0.28
+          ? 'bg-[#E89020]'
+          : 'bg-[#DC3B3B]';
+    const axeDef =
+      hud.tools.axeLevel > 0 ? AXE_TIERS[hud.tools.axeLevel - 1] : null;
+    const pickDef =
+      hud.tools.pickaxeLevel > 0
+        ? PICKAXE_TIERS[hud.tools.pickaxeLevel - 1]
+        : null;
+
+    return (
+      <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4 md:p-5">
+        {/* TOP BAR */}
+        <div className="flex flex-col gap-3">
+          <div className="flex items-start justify-between gap-4">
+            {/* Top-Left: Player HP + Invincible Crew Squad */}
+            <div className="pointer-events-auto flex flex-col gap-2 rounded-md border border-[#F2EDE4]/14 bg-[#181615]/92 px-4 py-3 backdrop-blur-sm min-w-[274px]">
+              <div className="flex items-center justify-between gap-4 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#F2EDE4]">
+                  <HeartIcon className="h-3.5 w-3.5 text-[#F06868]" />
+                  <span>Your Health</span>
+                </span>
+                <span className="font-mono font-bold text-[#F2EDE4] tabular-nums">
+                  {hud.playerHp} / {hud.playerMaxHp}
+                </span>
+              </div>
+              <div className="h-2.5 w-full overflow-hidden rounded-sm bg-[#2B2825]">
+                <div
+                  className={`h-full transition-all duration-150 ${pHpColor}`}
+                  style={{ width: `${pHpRatio * 100}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3 border-t border-[#F2EDE4]/10 pt-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#6BE694]">
+                  <ShieldIcon className="h-3.5 w-3.5" />
+                  <span>
+                    {hud.forestAlliesNames.length > 0
+                      ? `Crew (${hud.forestAlliesNames.length}): ${hud.forestAlliesNames.join(', ')}`
+                      : 'Solo (Recruit Train NPCs!)'}
+                  </span>
+                </span>
+              </div>
+            </div>
+
+            {/* Top-Center: Forest Status + Live Raw Resources Strip */}
+            <div className="pointer-events-auto flex flex-col items-center gap-2">
+              <div className="flex flex-wrap items-center justify-center gap-3 rounded-md border border-[#6BE694]/40 bg-[#181615]/92 px-4 py-2 text-xs text-[#E5DFD5] backdrop-blur-sm">
+                <span className="font-display text-base font-bold text-[#F6F2EA]">
+                  Millbrook Forest
+                </span>
+                <span aria-hidden="true" className="text-[#6E675E]">
+                  ·
+                </span>
+                <span className={`inline-flex items-center gap-1 font-mono font-semibold tabular-nums ${timeColorClass}`}>
+                  {isNightPhase ? (
+                    <MoonIcon className="h-3.5 w-3.5" />
+                  ) : (
+                    <SunIcon className="h-3.5 w-3.5" />
+                  )}
+                  <span>{hud.clockText}</span>
+                </span>
+                <span aria-hidden="true" className="text-[#6E675E]">
+                  ·
+                </span>
+                <span className="font-mono font-semibold text-[#D49B57] tabular-nums">
+                  Wood {hud.resources.wood}
+                </span>
+                <span aria-hidden="true" className="text-[#6E675E]">
+                  ·
+                </span>
+                <span className="font-mono font-semibold text-[#B8C0C6] tabular-nums">
+                  Stone {hud.resources.stone}
+                </span>
+                <span aria-hidden="true" className="text-[#6E675E]">
+                  ·
+                </span>
+                <span className="font-mono font-semibold text-[#D68964] tabular-nums">
+                  Iron {hud.resources.ironOre}
+                </span>
+                <span aria-hidden="true" className="text-[#6E675E]">
+                  ·
+                </span>
+                <span className="font-mono font-semibold text-[#F5CA54] tabular-nums">
+                  Gold {hud.resources.goldOre}
+                </span>
+                <span aria-hidden="true" className="text-[#6E675E]">
+                  ·
+                </span>
+                <span className="font-mono text-[#CFC6B8] tabular-nums">
+                  {hud.forestKills} Kills
+                </span>
+              </div>
+
+              {hud.explorePrompt ? (
+                <div className="rounded-md border border-[#F5BE49]/55 bg-[#1B1813]/94 px-4 py-1.5 text-xs font-semibold text-[#F6E4B8] backdrop-blur-sm">
+                  {hud.explorePrompt}
+                </div>
+              ) : (
+                <div className="rounded bg-[#181615]/84 px-3.5 py-1 text-xs text-[#D6CEC2] backdrop-blur-sm">
+                  <span className="font-semibold text-[#6BE694]">
+                    {hud.activeObjective.title}
+                  </span>
+                  <span aria-hidden="true" className="mx-2 text-[#6E675E]">
+                    ·
+                  </span>
+                  <span className="font-mono text-[#F5BE49] tabular-nums">
+                    {hud.activeObjective.progressText}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Top-Right: Light, Workshop (craft Pickaxe!), Return to Train, Mute, Pause */}
+            <div className="pointer-events-auto flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onToggleLights}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  hud.trainLightsOn
+                    ? 'border border-[#F5BE49]/60 bg-[#2C2416]/94 text-[#FFE08A]'
+                    : 'border border-[#F2EDE4]/15 bg-[#181615]/88 text-[#CFC6B8] hover:border-[#E89020]/50'
+                }`}
+                title="Toggle Flashlight (L)"
+              >
+                <LampIcon className="h-4 w-4" />
+                <span>{hud.trainLightsOn ? 'Light On' : 'Light Off'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenWorkshop}
+                className="inline-flex items-center gap-2 rounded-md border border-[#F5BE49]/45 bg-[#201C16]/92 px-3.5 py-2.5 text-sm font-semibold text-[#F5BE49] transition-colors hover:border-[#F5BE49] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <WrenchIcon className="h-4 w-4" />
+                <span>Craft / Workshop (B)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onExitExploration}
+                className="inline-flex items-center gap-2 rounded-md bg-[#E89020] px-4 py-2.5 text-sm font-semibold text-[#161412] transition-colors hover:bg-[#F3A033] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <TrainIcon className="h-4 w-4" />
+                <span>Board Train</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleMute}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-[#F2EDE4]/15 bg-[#181615]/88 text-[#E5DFD5] transition-colors hover:border-[#E89020]/50 cursor-pointer"
+                aria-label={muted ? 'Unmute sound' : 'Mute sound'}
+              >
+                {muted ? (
+                  <VolumeOffIcon className="h-4 w-4" />
+                ) : (
+                  <VolumeOnIcon className="h-4 w-4" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={onTogglePause}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-[#F2EDE4]/15 bg-[#181615]/88 text-[#E5DFD5] transition-colors hover:border-[#E89020]/50 cursor-pointer"
+                aria-label="Pause game"
+              >
+                <PauseIcon className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {hud.bannerMessage && (
+            <div className="mx-auto rounded-md border border-[#E89020]/45 bg-[#181615]/92 px-5 py-2 text-center text-sm font-semibold text-[#F6E4C4] backdrop-blur-sm">
+              {hud.bannerMessage}
+            </div>
+          )}
+        </div>
+
+        {/* BOTTOM BAR: Weapons 1-5 + Axe (6) + Pickaxe (7) */}
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="hidden lg:block rounded-md border border-[#F2EDE4]/10 bg-[#181615]/84 px-3.5 py-2 text-xs text-[#CFC6B8]">
+            WASD Move · Click Shoot/Swing · E Claim Axe / Auto-Harvest · 6 Axe · 7 Pickaxe
+          </div>
+
+          <div className="pointer-events-auto mx-auto flex flex-wrap items-center gap-2 rounded-md border border-[#F2EDE4]/10 bg-[#181615]/92 px-3 py-2 backdrop-blur-sm">
+            <div className="flex items-center gap-1">
+              {WEAPON_ORDER.map((id) => {
+                const def = WEAPONS[id];
+                const state = hud.weapons[id];
+                const isActive =
+                  hud.exploreToolMode === 'weapon' && hud.activeWeapon === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    disabled={!state.unlocked}
+                    onClick={() => {
+                      onSelectToolMode('weapon');
+                      onSelectWeapon(id);
+                    }}
+                    className={`flex items-center gap-1.5 rounded px-2.5 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      isActive
+                        ? 'bg-[#E89020] text-[#161412] font-semibold'
+                        : state.unlocked
+                          ? 'bg-[#262422] text-[#E5DFD5] hover:bg-[#33302D] cursor-pointer'
+                          : 'bg-[#1D1B1A] text-[#666057] cursor-not-allowed'
+                    }`}
+                  >
+                    <span className="font-mono opacity-75">{def.hotkey}</span>
+                    <span>{def.shortName}</span>
+                    {state.unlocked && (
+                      <span className="font-mono text-[11px] opacity-75">
+                        L{state.level}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+
+              <div className="mx-1 h-7 w-px bg-[#F2EDE4]/12" />
+
+              {/* Key 6: Axe */}
+              <button
+                type="button"
+                disabled={hud.tools.axeLevel === 0}
+                onClick={() => onSelectToolMode('axe')}
+                className={`flex items-center gap-1.5 rounded px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  hud.exploreToolMode === 'axe'
+                    ? 'bg-[#D49B57] text-[#1A130B]'
+                    : hud.tools.axeLevel > 0
+                      ? 'bg-[#2A241C] text-[#F0D4A8] hover:bg-[#382F24] cursor-pointer'
+                      : 'bg-[#1D1B1A] text-[#666057] cursor-not-allowed'
+                }`}
+              >
+                <span className="font-mono opacity-80">6</span>
+                <span>{axeDef ? `Axe L${axeDef.level}` : 'No Axe'}</span>
+              </button>
+
+              {/* Key 7: Pickaxe */}
+              <button
+                type="button"
+                disabled={hud.tools.pickaxeLevel === 0}
+                onClick={() => onSelectToolMode('pickaxe')}
+                className={`flex items-center gap-1.5 rounded px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  hud.exploreToolMode === 'pickaxe'
+                    ? 'bg-[#8CE0FA] text-[#0E1A20]'
+                    : hud.tools.pickaxeLevel > 0
+                      ? 'bg-[#1D282E] text-[#BEEAF7] hover:bg-[#27363E] cursor-pointer'
+                      : 'bg-[#1D1B1A] text-[#666057] cursor-not-allowed'
+                }`}
+              >
+                <span className="font-mono opacity-80">7</span>
+                <span>{pickDef ? `Pick L${pickDef.level}` : 'No Pick'}</span>
+              </button>
+            </div>
+
+            <div className="mx-1 h-7 w-px bg-[#F2EDE4]/10" />
+
+            <div className="min-w-[88px] px-1 text-right">
+              <div className="text-xs text-[#AFA598]">
+                {hud.exploreToolMode === 'axe'
+                  ? 'Chopping'
+                  : hud.exploreToolMode === 'pickaxe'
+                    ? 'Mining'
+                    : hud.reloading
+                      ? 'Reloading'
+                      : WEAPONS[hud.activeWeapon].shortName}
+              </div>
+              <div className="font-mono text-base font-bold text-[#F2EDE4] tabular-nums">
+                {hud.exploreToolMode !== 'weapon' ? (
+                  <span className="text-xs text-[#6BE694]">Swing / E</span>
+                ) : hud.reloading ? (
+                  <span className="text-[#E89020]">
+                    {Math.round(hud.reloadProgress * 100)}%
+                  </span>
+                ) : (
+                  <>
+                    {hud.ammo}
+                    <span className="text-xs font-normal text-[#8E867B]">
+                      /{hud.maxAmmo}
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // HOPETOWN BACK FOUNDRY YARD HUD
+  // =========================================================================
+  if (hud.playMode === 'HOPETOWN_FOUNDRY') {
+    const builtCount = hud.foundries.filter((f) => f.built).length;
+    const readyCount = hud.foundries.filter((f) => f.readyOutput !== null).length;
+
+    return (
+      <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4 md:p-5">
+        {/* TOP BAR */}
+        <div className="flex flex-col gap-3">
+          <div className="flex items-start justify-between gap-4">
+            {/* Top-Left: Foundry Yard Summary + Coins */}
+            <div className="pointer-events-auto flex flex-col gap-2 rounded-md border border-[#FF8A3D]/35 bg-[#1A1614]/92 px-4 py-3 backdrop-blur-sm min-w-[270px]">
+              <div className="flex items-center justify-between gap-3">
+                <span className="font-display text-xl font-bold text-[#F6F2EA]">
+                  HopeTown Back Foundries
+                </span>
+                <span className="font-mono text-xs font-bold text-[#F5BE49] tabular-nums">
+                  {hud.coins.toLocaleString()} Coins
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-3 border-t border-[#F2EDE4]/10 pt-2 text-xs">
+                <span className="text-[#AFA598]">Built Furnaces</span>
+                <span className="font-mono font-semibold text-[#FFA45C] tabular-nums">
+                  {builtCount} / 4
+                  {readyCount > 0 ? ` · ${readyCount} Ready` : ''}
+                </span>
+              </div>
+            </div>
+
+            {/* Top-Center: Resource Bar & Prompt */}
+            <div className="pointer-events-auto flex flex-col items-center gap-2">
+              <div className="flex flex-wrap items-center justify-center gap-2.5 rounded-md border border-[#FF8A3D]/35 bg-[#181615]/92 px-4 py-2 text-xs text-[#E5DFD5] backdrop-blur-sm">
+                {RESOURCE_ORDER.map((id, idx) => {
+                  const meta = RESOURCE_META[id];
+                  return (
+                    <span key={id} className="inline-flex items-center gap-1.5">
+                      {idx > 0 && (
+                        <span aria-hidden="true" className="text-[#5C564E]">
+                          ·
+                        </span>
+                      )}
+                      <span
+                        className="font-mono font-semibold tabular-nums"
+                        style={{ color: meta.color }}
+                      >
+                        {meta.shortName} {hud.resources[id]}
+                      </span>
+                    </span>
+                  );
+                })}
+              </div>
+
+              {hud.explorePrompt && !hud.activeDialogue && (
+                <div className="rounded-md border border-[#F5BE49]/55 bg-[#1B1813]/94 px-4 py-1.5 text-xs font-semibold text-[#F6E4B8] backdrop-blur-sm">
+                  {hud.explorePrompt}
+                </div>
+              )}
+            </div>
+
+            {/* Top-Right: Open Foundry Console, Board Train, Mute, Pause */}
+            <div className="pointer-events-auto flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenFoundry}
+                className="inline-flex items-center gap-2 rounded-md bg-[#D96B27] px-4 py-2.5 text-sm font-bold text-[#FFF8F2] transition-colors hover:bg-[#EA7B35] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <FlameIcon className="h-4 w-4" />
+                <span>Foundry Console</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onExitExploration}
+                className="inline-flex items-center gap-2 rounded-md bg-[#E89020] px-4 py-2.5 text-sm font-semibold text-[#161412] transition-colors hover:bg-[#F3A033] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <TrainIcon className="h-4 w-4" />
+                <span>Board Train</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleMute}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-[#F2EDE4]/15 bg-[#181615]/88 text-[#E5DFD5] transition-colors hover:border-[#E89020]/50 cursor-pointer"
+                aria-label={muted ? 'Unmute sound' : 'Mute sound'}
+              >
+                {muted ? (
+                  <VolumeOffIcon className="h-4 w-4" />
+                ) : (
+                  <VolumeOnIcon className="h-4 w-4" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={onTogglePause}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-[#F2EDE4]/15 bg-[#181615]/88 text-[#E5DFD5] transition-colors hover:border-[#E89020]/50 cursor-pointer"
+                aria-label="Pause game"
+              >
+                <PauseIcon className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {hud.bannerMessage && (
+            <div className="mx-auto rounded-md border border-[#FF8A3D]/45 bg-[#181615]/94 px-5 py-2 text-center text-sm font-semibold text-[#F6E4C4] backdrop-blur-sm">
+              {hud.bannerMessage}
+            </div>
+          )}
+        </div>
+
+        {/* BOTTOM BAR: Dialogue or Controls */}
+        <div className="flex flex-col items-center">
+          {hud.activeDialogue ? (
+            <div className="pointer-events-auto w-full max-w-2xl rounded-lg border border-[#F5BE49]/45 bg-[#191715]/96 p-5 text-[#F2EDE4] shadow-2xl backdrop-blur-md">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <UserIcon className="h-4 w-4 text-[#F5BE49]" />
+                  <span className="font-display text-xl font-bold text-[#F6F2EA]">
+                    {hud.activeDialogue.npcName}
+                  </span>
+                  <span className="text-xs text-[#AFA598]">
+                    · {hud.activeDialogue.npcRole}
+                  </span>
+                </div>
+                <span className="font-mono text-xs text-[#8E867B]">
+                  Press E or Esc to close
+                </span>
+              </div>
+
+              <p className="mt-2.5 text-sm leading-relaxed text-[#E5DFD5]">
+                &ldquo;{hud.activeDialogue.text}&rdquo;
+              </p>
+
+              <div className="mt-4 flex flex-wrap items-center justify-end gap-2.5">
+                {hud.activeDialogue.actionKind &&
+                  hud.activeDialogue.actionKind !== 'none' &&
+                  hud.activeDialogue.actionLabel && (
+                    <button
+                      type="button"
+                      onClick={onTriggerDialogueAction}
+                      className="inline-flex items-center gap-2 rounded-md bg-[#E89020] px-4 py-2 text-xs font-bold text-[#161412] transition-colors hover:bg-[#F3A033] whitespace-nowrap cursor-pointer"
+                    >
+                      <CheckIcon className="h-3.5 w-3.5" />
+                      <span>{hud.activeDialogue.actionLabel}</span>
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  onClick={onCloseDialogue}
+                  className="rounded-md border border-[#F2EDE4]/18 bg-[#252220] px-4 py-2 text-xs font-semibold text-[#E5DFD5] transition-colors hover:border-[#E89020]/50 whitespace-nowrap cursor-pointer"
+                >
+                  Continue Walking
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-md border border-[#F2EDE4]/10 bg-[#181615]/84 px-4 py-2 text-xs text-[#CFC6B8] backdrop-blur-sm">
+              WASD Walk · Press E at any Foundry Pad or Molding Anvil to build,
+              melt ores &amp; cast dreadnought upgrades
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
   // MAIN LOCOMOTIVE OVERWORLD HUD
   // =========================================================================
   const activeLoco = LOCOMOTIVES[hud.locomotiveId];
@@ -500,14 +1046,18 @@ export function GameHud({
       const w = hud.weapons[id];
       const def = WEAPONS[id];
       if (!w.unlocked) return hud.coins >= def.unlockCost;
-      if (w.level < 4) return hud.coins >= def.upgradeCosts[w.level - 1];
+      if (w.level < MAX_WEAPON_LEVEL) {
+        return hud.coins >= getWeaponUpgradeCost(id, w.level);
+      }
       return false;
     }) ||
     TRAIN_UPGRADE_ORDER.some((id) => {
       const lvl = hud.upgrades[id];
-      const def = TRAIN_UPGRADES[id];
       const maxLvl = getMaxTrainUpgradeLevel(id, hud.locomotiveId);
-      return lvl < maxLvl && hud.coins >= def.costs[lvl];
+      return (
+        lvl < maxLvl &&
+        hud.coins >= getTrainUpgradeCost(id, lvl, hud.locomotiveId)
+      );
     });
 
   const steamReady = hud.steamCharge >= 100;
@@ -609,6 +1159,17 @@ export function GameHud({
                 </span>
               </div>
             </div>
+            {/* Compact Active Objective Tracker */}
+            <div className="border-t border-[#F2EDE4]/8 pt-1.5 text-[11px] leading-snug">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-[#6BE694]">
+                  {hud.activeObjective.title}
+                </span>
+                <span className="font-mono text-[#F5BE49] tabular-nums shrink-0">
+                  {hud.activeObjective.progressText}
+                </span>
+              </div>
+            </div>
           </div>
 
           {/* Top-Center: Day, Location, Milepost, Wave Progress & Intermission Actions */}
@@ -623,6 +1184,19 @@ export function GameHud({
                 </span>
                 <span className="font-mono text-xs font-semibold text-[#82ECE4] tabular-nums">
                   Day {hud.day}
+                </span>
+                <span aria-hidden="true" className="text-[#6E675E]">
+                  ·
+                </span>
+                <span className={`inline-flex items-center gap-1 font-mono text-xs font-semibold tabular-nums ${timeColorClass}`}>
+                  {isNightPhase ? (
+                    <MoonIcon className="h-3.5 w-3.5" />
+                  ) : (
+                    <SunIcon className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {hud.clockText} {hud.timeOfDayLabel}
+                  </span>
                 </span>
                 <span aria-hidden="true" className="text-[#6E675E]">
                   ·
@@ -668,6 +1242,19 @@ export function GameHud({
               <div className="flex items-center gap-3 rounded-md border border-[#F2EDE4]/10 bg-[#181615]/85 px-5 py-2.5 text-sm backdrop-blur-sm">
                 <span className="font-mono text-xs font-semibold text-[#82ECE4] tabular-nums">
                   Day {hud.day}
+                </span>
+                <span aria-hidden="true" className="text-[#6E675E]">
+                  ·
+                </span>
+                <span className={`inline-flex items-center gap-1 font-mono text-xs font-semibold tabular-nums ${timeColorClass}`}>
+                  {isNightPhase ? (
+                    <MoonIcon className="h-3.5 w-3.5" />
+                  ) : (
+                    <SunIcon className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {hud.clockText} {hud.timeOfDayLabel}
+                  </span>
                 </span>
                 <span aria-hidden="true" className="text-[#6E675E]">
                   ·
@@ -850,9 +1437,9 @@ export function GameHud({
 
       {/* BOTTOM BAR */}
       <div className="flex flex-wrap items-end justify-between gap-4">
-        {/* Bottom-Left: Locomotive Speed & Steam Blast */}
+        {/* Bottom-Left: Locomotive Speed, Headlamps Toggle & Steam Blast */}
         <div className="pointer-events-auto flex items-center gap-3 rounded-md border border-[#F2EDE4]/10 bg-[#181615]/88 px-4 py-2.5 backdrop-blur-sm">
-          <div className="min-w-[104px]">
+          <div className="min-w-[96px]">
             <div className="text-xs text-[#AFA598]">
               Speed · Max {hud.maxSpeedKmh}
             </div>
@@ -861,6 +1448,22 @@ export function GameHud({
               <span className="text-xs font-normal text-[#AFA598]">km/h</span>
             </div>
           </div>
+
+          <div className="h-8 w-px bg-[#F2EDE4]/10" />
+
+          <button
+            type="button"
+            onClick={onToggleLights}
+            className={`flex items-center gap-2 rounded px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              hud.trainLightsOn
+                ? 'bg-[#E8B138] text-[#17130A] hover:bg-[#F5C556]'
+                : 'border border-[#F2EDE4]/14 bg-[#252321] text-[#CFC6B8] hover:border-[#E89020]/50'
+            }`}
+            title="Toggle Locomotive Headlamps & Searchlight (L)"
+          >
+            <LampIcon className="h-4 w-4 shrink-0" />
+            <span>{hud.trainLightsOn ? 'Lights On (L)' : 'Lights Off (L)'}</span>
+          </button>
 
           <div className="h-8 w-px bg-[#F2EDE4]/10" />
 
@@ -951,7 +1554,7 @@ export function GameHud({
 
         {/* Bottom-Right: Compact Controls Reminder */}
         <div className="hidden xl:block rounded-md border border-[#F2EDE4]/8 bg-[#181615]/75 px-3.5 py-2 text-xs text-[#AFA598]">
-          D / A Drive · E Interact · M Map · N Notes · Esc Save
+          D / A Drive · L Lights · E Interact · M Map · N Notes
         </div>
       </div>
     </div>

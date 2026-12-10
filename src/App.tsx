@@ -20,6 +20,7 @@ import { WorkshopModal } from './components/WorkshopModal';
 import { WorldMapModal } from './components/WorldMapModal';
 import { LocationInteractModal } from './components/LocationInteractModal';
 import { NotesModal } from './components/NotesModal';
+import { FoundryModal } from './components/FoundryModal';
 import { soundEngine } from './game/audio';
 import type { IronLineEngine } from './game/engine';
 import {
@@ -28,10 +29,13 @@ import {
   writeSaveSlot,
 } from './game/saves';
 import type {
+  ExploreToolMode,
+  FoundryRecipeId,
   GameState,
   HudSnapshot,
   LocationId,
   LocomotiveId,
+  MoldProductId,
   SaveGameData,
   SaveSlotSummary,
   TrainUpgradeId,
@@ -355,13 +359,19 @@ function IronLineGame({
     engineRef.current?.selectWeapon(id);
   }, []);
 
-  const handleBuyOrUpgradeWeapon = useCallback((id: WeaponId) => {
-    engineRef.current?.buyOrUpgradeWeapon(id);
-  }, []);
+  const handleBuyOrUpgradeWeapon = useCallback(
+    (id: WeaponId, count = 1) => {
+      engineRef.current?.buyOrUpgradeWeapon(id, count);
+    },
+    []
+  );
 
-  const handleBuyTrainUpgrade = useCallback((id: TrainUpgradeId) => {
-    engineRef.current?.buyTrainUpgrade(id);
-  }, []);
+  const handleBuyTrainUpgrade = useCallback(
+    (id: TrainUpgradeId, count = 1) => {
+      engineRef.current?.buyTrainUpgrade(id, count);
+    },
+    []
+  );
 
   const handleBuyOrSelectLocomotive = useCallback((id: LocomotiveId) => {
     engineRef.current?.buyOrSelectLocomotive(id);
@@ -461,6 +471,49 @@ function IronLineGame({
     engineRef.current?.enterTownExploration();
   }, []);
 
+  const handleEnterMillbrookForest = useCallback(() => {
+    engineRef.current?.enterMillbrookForest();
+  }, []);
+
+  const handleEnterHopeTownFoundry = useCallback(() => {
+    engineRef.current?.enterHopeTownFoundry();
+  }, []);
+
+  const handleOpenFoundry = useCallback(() => {
+    engineRef.current?.openFoundryModal();
+  }, []);
+
+  const handleCloseFoundry = useCallback(() => {
+    engineRef.current?.closeFoundryModal();
+  }, []);
+
+  const handleSelectToolMode = useCallback((mode: ExploreToolMode) => {
+    engineRef.current?.selectExploreToolMode(mode);
+  }, []);
+
+  const handleCraftOrUpgradeTool = useCallback((tool: 'axe' | 'pickaxe') => {
+    engineRef.current?.craftOrUpgradeTool(tool);
+  }, []);
+
+  const handleBuildOrUpgradeFoundry = useCallback((padIndex: number) => {
+    engineRef.current?.buildOrUpgradeFoundry(padIndex);
+  }, []);
+
+  const handleStartFoundrySmelt = useCallback(
+    (padIndex: number, recipeId: FoundryRecipeId) => {
+      engineRef.current?.startFoundrySmelt(padIndex, recipeId);
+    },
+    []
+  );
+
+  const handleCollectFoundryOutput = useCallback((padIndex: number) => {
+    engineRef.current?.collectFoundryOutput(padIndex);
+  }, []);
+
+  const handleMoldFoundryProduct = useCallback((productId: MoldProductId) => {
+    engineRef.current?.moldFoundryProduct(productId);
+  }, []);
+
   const handleExitExploration = useCallback(() => {
     engineRef.current?.exitExploration();
     setSaveSlots(listSaveSlots());
@@ -474,10 +527,15 @@ function IronLineGame({
     engineRef.current?.triggerDialogueAction();
   }, []);
 
+  const handleToggleLights = useCallback(() => {
+    engineRef.current?.toggleTrainLights();
+  }, []);
+
   const hideCursor =
     gameState === 'PLAYING' &&
     (hud.playMode === 'TRAIN' ||
-      (hud.playMode === 'RAID_EXPLORE' && hud.raidOutcome === 'ACTIVE'));
+      (hud.playMode === 'RAID_EXPLORE' && hud.raidOutcome === 'ACTIVE') ||
+      hud.playMode === 'FOREST_EXPLORE');
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#2E4B2B]">
@@ -506,12 +564,15 @@ function IronLineGame({
           hud={hud}
           muted={muted}
           onToggleMute={handleToggleMute}
+          onToggleLights={handleToggleLights}
           onOpenWorkshop={handleOpenWorkshop}
+          onOpenFoundry={handleOpenFoundry}
           onOpenMap={handleOpenMap}
           onOpenNotes={handleOpenNotes}
           onOpenInteract={handleOpenInteract}
           onTogglePause={handleTogglePause}
           onSelectWeapon={handleSelectWeapon}
+          onSelectToolMode={handleSelectToolMode}
           onTriggerSteam={handleTriggerSteam}
           onSkipCooldown={handleSkipCooldown}
           onExitExploration={handleExitExploration}
@@ -528,6 +589,19 @@ function IronLineGame({
           onBuyOrUpgradeWeapon={handleBuyOrUpgradeWeapon}
           onBuyTrainUpgrade={handleBuyTrainUpgrade}
           onRepairTrain={handleRepairTrain}
+          onCraftOrUpgradeTool={handleCraftOrUpgradeTool}
+        />
+      )}
+
+      {gameState === 'FOUNDRY' && (
+        <FoundryModal
+          hud={hud}
+          onClose={handleCloseFoundry}
+          onBuildOrUpgradeFoundry={handleBuildOrUpgradeFoundry}
+          onStartFoundrySmelt={handleStartFoundrySmelt}
+          onCollectFoundryOutput={handleCollectFoundryOutput}
+          onMoldProduct={handleMoldFoundryProduct}
+          onCraftOrUpgradeTool={handleCraftOrUpgradeTool}
         />
       )}
 
@@ -545,6 +619,7 @@ function IronLineGame({
           hud={hud}
           onClose={handleCloseNotes}
           onOpenMap={handleOpenMap}
+          onSetWaypoint={handleSetWaypoint}
         />
       )}
 
@@ -570,6 +645,9 @@ function IronLineGame({
           onOpenMap={handleOpenMap}
           onOpenWorkshop={handleOpenWorkshop}
           onEnterTown={handleEnterTown}
+          onEnterMillbrookForest={handleEnterMillbrookForest}
+          onEnterHopeTownFoundry={handleEnterHopeTownFoundry}
+          onOpenFoundry={handleOpenFoundry}
         />
       )}
 

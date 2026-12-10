@@ -47,6 +47,9 @@ interface LocationInteractModalProps {
   onOpenMap: () => void;
   onOpenWorkshop: () => void;
   onEnterTown: () => void;
+  onEnterMillbrookForest: () => void;
+  onEnterHopeTownFoundry: () => void;
+  onOpenFoundry: () => void;
 }
 
 export function LocationInteractModal({
@@ -70,6 +73,9 @@ export function LocationInteractModal({
   onOpenMap,
   onOpenWorkshop,
   onEnterTown,
+  onEnterMillbrookForest,
+  onEnterHopeTownFoundry,
+  onOpenFoundry,
 }: LocationInteractModalProps) {
   if (!hud.nearbyLocationId) return null;
 
@@ -174,7 +180,7 @@ export function LocationInteractModal({
                   </span>
                 </div>
                 <p className="mt-2.5 text-sm leading-relaxed text-[#E5DFD5]">
-                  {`"Got freight coin burning a hole in your firebox? My turntable holds the finest late-game iron left along the valley line. All installed upgrades transfer straight over when you switch locomotives—and heavier classes unlock Level 5 dreadnought tiers."`}
+                  {`"Got freight coin burning a hole in your firebox? My turntable holds the finest late-game iron left along the valley line. All installed upgrades transfer straight over when you switch locomotives—and heavier classes unlock Level 26 apex dreadnought tiers."`}
                 </p>
               </div>
 
@@ -441,6 +447,47 @@ export function LocationInteractModal({
                   </span>
                 </button>
               </div>
+
+              {/* HopeTown Back Foundry District */}
+              <div className="rounded-md border border-[#FF8A3D]/40 bg-[#231B16] p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 font-semibold text-[#FFA45C]">
+                    <FlameIcon className="h-4 w-4" />
+                    <span>HopeTown Back Yard · Industrial Foundries</span>
+                  </div>
+                  <span className="font-mono text-[#F5BE49] tabular-nums">
+                    {hud.foundries.filter((f) => f.built).length} / 4 Built
+                    {hud.foundries.some((f) => f.readyOutput !== null)
+                      ? ' · Bars Ready!'
+                      : ''}
+                  </span>
+                </div>
+                <p className="mt-2 text-xs leading-relaxed text-[#E2D5C8]">
+                  Behind HopeTown&apos;s concrete shelters sit four heavy stone
+                  foundation pads. Build Smelting Foundries to melt Millbrook
+                  Iron &amp; Gold Ore into Steel Plates and Dreadnought Cores,
+                  and mold permanent locomotive armor, gun barrels, and high-tier
+                  tools.
+                </p>
+                <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={onEnterHopeTownFoundry}
+                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-md bg-[#E89020] px-4 py-2.5 text-xs font-bold text-[#161412] transition-colors hover:bg-[#F3A033] whitespace-nowrap cursor-pointer"
+                  >
+                    <FlameIcon className="h-4 w-4" />
+                    <span>Walk to Back Foundry Yard</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOpenFoundry}
+                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-md border border-[#FF8A3D]/45 bg-[#2E2119] px-4 py-2.5 text-xs font-semibold text-[#FFD5B0] transition-colors hover:bg-[#3A291E] whitespace-nowrap cursor-pointer"
+                  >
+                    <WrenchIcon className="h-4 w-4" />
+                    <span>Open Foundry Console</span>
+                  </button>
+                </div>
+              </div>
             </>
           )}
 
@@ -483,6 +530,72 @@ export function LocationInteractModal({
                   <span>Walk Into Town</span>
                 </button>
               </div>
+
+              {/* Millbrook Forest Expedition (Unlocked after collecting all 6 torn town notes) */}
+              {loc.id === 'millbrook_town' && (
+                <div
+                  className={`flex flex-wrap items-center justify-between gap-4 rounded-md border p-4 ${
+                    hud.paperComplete || hud.tools.axeLevel > 0
+                      ? 'border-[#F5BE49]/50 bg-[#232016]'
+                      : 'border-[#F2EDE4]/12 bg-[#1D1B19]'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                      <span
+                        className={
+                          hud.paperComplete || hud.tools.axeLevel > 0
+                            ? 'text-[#F5BE49]'
+                            : 'text-[#AFA598]'
+                        }
+                      >
+                        Millbrook Forest · Axe, Timber &amp; Quarry
+                      </span>
+                      <span aria-hidden="true" className="text-[#6E675E]">
+                        ·
+                      </span>
+                      <span className="text-[#6BE694]">
+                        {hud.tools.axeLevel > 0
+                          ? `Axe Lv ${hud.tools.axeLevel} · Pickaxe Lv ${hud.tools.pickaxeLevel}`
+                          : hud.paperComplete
+                            ? 'Woodsman Axe Waiting Inside!'
+                            : `Collect 6 Town Notes (${hud.collectedPaperTowns.length}/6)`}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-[#CFC6B8]">
+                      {hud.paperComplete || hud.tools.axeLevel > 0
+                        ? `Head into the wild woods north of Millbrook with every recruited crew member aboard (${
+                            [
+                              hud.crew.survivorAboard && 'Eli',
+                              hud.crew.pillagerAboard && 'Krag',
+                              hud.crew.ordnanceAboard && 'Sgt. Korr',
+                              hud.crew.medicAboard && 'Dr. Lind',
+                            ]
+                              .filter(Boolean)
+                              .join(', ') || 'recruit train NPCs for invincible backup'
+                          }). Chop trees for Wood and quarry Stone, Iron Ore & Gold Ore while fending off zombies.`
+                        : 'Assemble all 6 torn town notes first to locate the hidden timber trail and the Woodsman\'s Axe in Millbrook Forest.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!hud.paperComplete && hud.tools.axeLevel === 0}
+                    onClick={onEnterMillbrookForest}
+                    className={`inline-flex items-center gap-2 rounded-md px-4 py-2.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                      hud.paperComplete || hud.tools.axeLevel > 0
+                        ? 'bg-[#E89020] text-[#161412] hover:bg-[#F3A033] cursor-pointer'
+                        : 'bg-[#292624] text-[#7D766D] cursor-not-allowed'
+                    }`}
+                  >
+                    <ShieldIcon className="h-4 w-4" />
+                    <span>
+                      {hud.paperComplete || hud.tools.axeLevel > 0
+                        ? 'Enter Millbrook Forest'
+                        : `Locked (${hud.collectedPaperTowns.length}/6 Notes)`}
+                    </span>
+                  </button>
+                </div>
+              )}
 
               <div className="rounded-md border border-[#F2EDE4]/10 bg-[#201E1C] p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">

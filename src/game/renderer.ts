@@ -1,4 +1,5 @@
 import { LOCOMOTIVES } from './catalog';
+import { evaluateDayCycle } from './lighting';
 import type {
   LocationId,
   LocationKind,
@@ -24,6 +25,7 @@ export interface RenderLandmark {
   promptText: string | null;
   hopeTownDefenseLevel?: number;
   hopeTownDailyReady?: boolean;
+  hopeTownFoundriesBuilt?: number;
   hasDeliverableCargo?: boolean;
 }
 
@@ -70,15 +72,23 @@ export interface RenderTrain {
   nosePortAngle: number;
   noseStarboardAngle: number;
   siegeAngle: number;
+  gatlingAngle: number;
+  railgunAngle: number;
   portFlash: number;
   starboardFlash: number;
   flakFlash: number;
   nosePortFlash: number;
   noseStarboardFlash: number;
   siegeFlash: number;
+  gatlingFlash: number;
+  railgunFlash: number;
+  rocketFlash: number;
   flameActiveTimer: number;
   steamBlastTimer: number;
   steamBlastRadius: number;
+  shockwaveTimer: number;
+  railgunBeam: { x1: number; y1: number; x2: number; y2: number; alpha: number } | null;
+  lightsOn: boolean;
 }
 
 export interface RenderZombie {
@@ -179,6 +189,7 @@ export interface RenderState {
   rivers: RenderRiver[];
   lightningArcs: RenderLightningArc[];
   time: number;
+  dayProgress: number;
   train: RenderTrain;
   zombies: RenderZombie[];
   projectiles: RenderProjectile[];
@@ -240,25 +251,30 @@ export function renderGameScene(
   drawZombies(ctx, state.zombies);
   drawTrainConsist(ctx, state.train, state.time);
   drawLightningArcs(ctx, state.lightningArcs);
+  if (state.train.railgunBeam && state.train.railgunBeam.alpha > 0.02) {
+    const rb = state.train.railgunBeam;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = `rgba(98, 224, 255, ${(rb.alpha * 0.55).toFixed(3)})`;
+    ctx.lineWidth = 14 * rb.alpha + 4;
+    ctx.beginPath();
+    ctx.moveTo(rb.x1, rb.y1);
+    ctx.lineTo(rb.x2, rb.y2);
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(240, 252, 255, ${rb.alpha.toFixed(3)})`;
+    ctx.lineWidth = 4.5 * rb.alpha + 1.5;
+    ctx.stroke();
+    ctx.restore();
+  }
   drawProjectiles(ctx, state.projectiles);
   drawParticles(ctx, state.particles);
   drawFloatingTexts(ctx, state.floatingTexts);
 
   ctx.restore();
 
-  // Gentle sunlit countryside warmth (bright daylight framing, no dark dusk)
-  const grad = ctx.createRadialGradient(
-    width * 0.5,
-    height * 0.5,
-    Math.min(width, height) * 0.32,
-    width * 0.5,
-    height * 0.5,
-    Math.max(width, height) * 0.78
-  );
-  grad.addColorStop(0, 'rgba(255, 248, 214, 0.06)');
-  grad.addColorStop(1, 'rgba(32, 56, 22, 0.14)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, width, height);
+  // Dynamic Day-Night Cycle: atmospheric darkness, carved train headlights,
+  // roof searchlight, firebox/cab glow, rear tail lamps, town lanterns & golden-hour warmth
+  drawDayNightAtmosphereAndLights(ctx, state, viewLeft, viewRight, viewTop, viewBottom);
 
   if (state.showReticle) {
     drawCrosshair(
@@ -1348,6 +1364,19 @@ function drawTrainConsist(
 
   // 3. Lead Locomotive with all 9 armored upgrades
   drawLeadLocomotive(ctx, train, time);
+
+  // 4. Rear Crimson Tail-Lantern housing on the back of the last car (or locomotive)
+  const tailX =
+    train.cargoCars.length > 0 || loco.hasTender ? tailAttachX + 5 : train.x - 84;
+  ctx.save();
+  ctx.translate(tailX, train.y);
+  ctx.fillStyle = '#252629';
+  ctx.fillRect(-4, -5, 5, 10);
+  ctx.fillStyle = train.lightsOn ? '#FF4D4D' : '#6A2525';
+  ctx.beginPath();
+  ctx.arc(-3.5, 0, 2.8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
 
 function drawCouplerLink(
@@ -1600,22 +1629,24 @@ function drawLeadLocomotive(
     ctx.restore();
   }
 
-  // Twin warm headlamp light cones projecting down the track (+X)
-  ctx.save();
-  const beamLen = 360 + train.upgrades.steamBoiler * 26;
-  const beamGrad = ctx.createLinearGradient(74, 0, 74 + beamLen, 0);
-  beamGrad.addColorStop(0, 'rgba(255, 214, 130, 0.34)');
-  beamGrad.addColorStop(0.55, 'rgba(255, 196, 105, 0.11)');
-  beamGrad.addColorStop(1, 'rgba(255, 180, 90, 0)');
-  ctx.fillStyle = beamGrad;
-  ctx.beginPath();
-  ctx.moveTo(74, -15);
-  ctx.lineTo(74 + beamLen, -135);
-  ctx.lineTo(74 + beamLen, 135);
-  ctx.lineTo(74, 15);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
+  // Subtle daytime headlamp spill (full high-beam volumetric cut-out runs in lighting pass)
+  if (train.lightsOn) {
+    ctx.save();
+    const beamLen = 360 + train.upgrades.steamBoiler * 30;
+    const beamGrad = ctx.createLinearGradient(76, 0, 76 + beamLen, 0);
+    beamGrad.addColorStop(0, 'rgba(255, 232, 168, 0.30)');
+    beamGrad.addColorStop(0.55, 'rgba(255, 208, 122, 0.10)');
+    beamGrad.addColorStop(1, 'rgba(255, 190, 96, 0)');
+    ctx.fillStyle = beamGrad;
+    ctx.beginPath();
+    ctx.moveTo(76, -15);
+    ctx.lineTo(76 + beamLen, -130);
+    ctx.lineTo(76 + beamLen, 130);
+    ctx.lineTo(76, 15);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
 
   // Active Flamethrower Sponson Cones (under/beside hull)
   if (train.upgrades.flameSponsons > 0 && train.flameActiveTimer > 0) {
@@ -1654,6 +1685,27 @@ function drawLeadLocomotive(
   // Spiked Steel Ram Plow / Cowcatcher
   if (train.upgrades.ramPlow > 0) {
     drawRamPlow(ctx, train.upgrades.ramPlow);
+  }
+
+  // Voltaic Shockwave Bumper Arc Coils on front buffer beam
+  if (train.upgrades.shockBumper > 0) {
+    const pulse = 0.55 + Math.sin(time * 14) * 0.35;
+    ctx.save();
+    ctx.strokeStyle = `rgba(116, 228, 255, ${pulse})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(86, -30);
+    ctx.quadraticCurveTo(98, 0, 86, 30);
+    ctx.stroke();
+    if (train.shockwaveTimer > 0) {
+      const p = 1 - train.shockwaveTimer / 0.45;
+      ctx.strokeStyle = `rgba(130, 232, 255, ${(1 - p) * 0.85})`;
+      ctx.lineWidth = 9 * (1 - p) + 2;
+      ctx.beginPath();
+      ctx.arc(88, 0, 35 + p * 165, -Math.PI * 0.65, Math.PI * 0.65);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   // Full-length steel running plate (footplate)
@@ -1806,11 +1858,21 @@ function drawLeadLocomotive(
   ctx.arc(58, 0, 3.2, 0, Math.PI * 2);
   ctx.fill();
 
-  // Front Headlamp housing
-  ctx.fillStyle = '#2B2D30';
-  ctx.fillRect(72, -5.5, 6, 11);
-  ctx.fillStyle = '#FFE39E';
-  ctx.fillRect(76.5, -4, 2.5, 8);
+  // Front Main Headlamp + Twin Buffer-Beam Marker Lamps
+  ctx.fillStyle = '#26282B';
+  ctx.fillRect(72, -6, 6.5, 12);
+  ctx.fillStyle = train.lightsOn ? '#FFF4C8' : '#786D58';
+  ctx.fillRect(76.5, -4.5, 2.8, 9);
+
+  // Twin brass buffer-beam lamps (port & starboard front)
+  for (const ly of [-23, 23]) {
+    ctx.fillStyle = '#2B2D30';
+    ctx.fillRect(75, ly - 3.5, 5, 7);
+    ctx.fillStyle = train.lightsOn ? '#FFE296' : '#6A6252';
+    ctx.beginPath();
+    ctx.arc(80, ly, 2.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   // ---- CAB & REAR BUNKER ----
   if (!is812) {
@@ -1898,6 +1960,98 @@ function drawLeadLocomotive(
   // ---- CAB ROOF AUTOCANNON / FLAK TURRET ----
   if (train.upgrades.cabFlak > 0) {
     drawCabFlakTurret(ctx, -63, 0, train.flakAngle, train.upgrades.cabFlak, train.flakFlash);
+  }
+
+  // ---- SIDE SALVO ROCKET PODS ----
+  if (train.upgrades.rocketBattery > 0) {
+    for (const side of [-1, 1]) {
+      const py = side < 0 ? -38 : 28;
+      ctx.fillStyle = '#33383E';
+      ctx.fillRect(-52, py, 24, 10);
+      ctx.strokeStyle = train.upgrades.rocketBattery >= 12 ? '#F5BE49' : '#D95B38';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(-52, py, 24, 10);
+      ctx.fillStyle = train.rocketFlash > 0 ? '#FFE28A' : '#E87A35';
+      for (let rx = -48; rx <= -34; rx += 6) {
+        ctx.fillRect(rx, py + 2.5, 4, 5);
+      }
+    }
+  }
+
+  // ---- AUTO-WELD HULL REGENERATOR DRONE / PIPES ----
+  if (train.upgrades.repairDrone > 0) {
+    const orbit = time * 2.8;
+    const dx = -12 + Math.cos(orbit) * 32;
+    const dy = Math.sin(orbit) * 44;
+    ctx.save();
+    ctx.translate(dx, dy);
+    ctx.fillStyle = 'rgba(107, 230, 148, 0.3)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#3C9A6E';
+    ctx.beginPath();
+    ctx.arc(0, 0, 5.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#D9FFE8';
+    ctx.beginPath();
+    ctx.arc(0, 0, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // ---- TWIN ROOF ROTARY GATLING BUNKERS ----
+  if (train.upgrades.gatlingBunker > 0) {
+    for (const gy of [-17, 17]) {
+      ctx.save();
+      ctx.translate(-22, gy);
+      ctx.fillStyle = '#24272B';
+      ctx.beginPath();
+      ctx.arc(0, 0, 7.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = train.upgrades.gatlingBunker >= 15 ? '#F5BE49' : '#9AA4AD';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.rotate(train.gatlingAngle);
+      ctx.fillStyle = '#525860';
+      ctx.fillRect(2, -3.5, 16, 2);
+      ctx.fillRect(2, -0.8, 16, 1.6);
+      ctx.fillRect(2, 1.6, 16, 2);
+      if (train.gatlingFlash > 0) {
+        ctx.fillStyle = '#FFE48A';
+        ctx.beginPath();
+        ctx.arc(21, 0, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  // ---- SPINAL MAGNETIC RAILGUN CANNON ----
+  if (train.upgrades.railgunCannon > 0) {
+    ctx.save();
+    ctx.translate(6, 0);
+    ctx.fillStyle = '#1E2329';
+    ctx.beginPath();
+    ctx.arc(0, 0, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#6CE4FF';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.rotate(train.railgunAngle);
+    ctx.fillStyle = '#2B343D';
+    ctx.fillRect(-7, -5.5, 36, 3.2);
+    ctx.fillRect(-7, 2.3, 36, 3.2);
+    ctx.fillStyle = train.railgunFlash > 0 ? '#FFFFFF' : '#78E8FF';
+    ctx.fillRect(-2, -1.8, 30, 3.6);
+    ctx.restore();
+  }
+
+  // ---- HEAVY COUPLING / MAGNETIC FREIGHT TRIM ----
+  if (train.upgrades.freightBooster > 0) {
+    ctx.strokeStyle = 'rgba(245, 190, 73, 0.7)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(-82, -34, 8, 68);
   }
 
   // ---- PLAYER ENGINEER IN CAB ROOF HATCH ----
@@ -2797,6 +2951,39 @@ function drawLocationLandmark(
       ctx.fillStyle = '#6BE694';
       ctx.fillRect(-45, -98, 6, 6);
     }
+
+    // Back Foundry District behind HopeTown shelters (visible smoking furnaces!)
+    const builtFoundries = landmark.hopeTownFoundriesBuilt ?? 0;
+    ctx.fillStyle = '#4B4843';
+    ctx.fillRect(-146, -326, 292, 74);
+    ctx.strokeStyle = '#2B2825';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(-146, -326, 292, 74);
+
+    for (let fi = 0; fi < 4; fi++) {
+      const fx = -102 + fi * 68;
+      const fy = -290;
+      if (fi < builtFoundries) {
+        ctx.fillStyle = '#36322E';
+        ctx.fillRect(fx - 22, fy - 18, 44, 36);
+        ctx.strokeStyle = '#F5BE49';
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(fx - 22, fy - 18, 44, 36);
+        const fPulse = 0.65 + Math.sin(time * 9 + fi) * 0.25;
+        ctx.fillStyle = `rgba(255, 148, 46, ${fPulse})`;
+        ctx.beginPath();
+        ctx.arc(fx, fy, 9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#FFF2A8';
+        ctx.beginPath();
+        ctx.arc(fx, fy, 4, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = 'rgba(205, 195, 175, 0.35)';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(fx - 18, fy - 14, 36, 28);
+      }
+    }
   } else if (isTown) {
     // ---- LARGE THRIVING COUNTRYSIDE TOWN SPRAWL ----
     // Lush town green lawn & wooden perimeter picket border
@@ -3233,3 +3420,461 @@ function roundRect(
   ctx.quadraticCurveTo(x, y, x + r, y);
   ctx.closePath();
 }
+
+// =========================================================================
+// DYNAMIC DAY-NIGHT CYCLE & VOLUMETRIC TRAIN / STATION LIGHTING SYSTEM
+// =========================================================================
+let overworldLightCanvas: HTMLCanvasElement | null = null;
+let overworldLightCtx: CanvasRenderingContext2D | null = null;
+
+function ensureOverworldLightCanvas(width: number, height: number): CanvasRenderingContext2D | null {
+  if (typeof document === 'undefined') return null;
+  const w = Math.max(1, Math.ceil(width));
+  const h = Math.max(1, Math.ceil(height));
+  if (!overworldLightCanvas) {
+    overworldLightCanvas = document.createElement('canvas');
+    overworldLightCtx = overworldLightCanvas.getContext('2d');
+  }
+  if (overworldLightCanvas.width !== w || overworldLightCanvas.height !== h) {
+    overworldLightCanvas.width = w;
+    overworldLightCanvas.height = h;
+  }
+  return overworldLightCtx;
+}
+
+function punchRadialLight(
+  lctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  innerR: number,
+  outerR: number,
+  strength: number
+) {
+  const s = Math.max(0, Math.min(1, strength));
+  if (s <= 0.01 || outerR <= 1) return;
+  const grad = lctx.createRadialGradient(x, y, innerR, x, y, outerR);
+  grad.addColorStop(0, `rgba(0, 0, 0, ${s.toFixed(3)})`);
+  grad.addColorStop(0.55, `rgba(0, 0, 0, ${(s * 0.55).toFixed(3)})`);
+  grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  lctx.fillStyle = grad;
+  lctx.beginPath();
+  lctx.arc(x, y, outerR, 0, Math.PI * 2);
+  lctx.fill();
+}
+
+function punchConeLight(
+  lctx: CanvasRenderingContext2D,
+  ox: number,
+  oy: number,
+  angle: number,
+  length: number,
+  halfSpreadRad: number,
+  strength: number
+) {
+  const s = Math.max(0, Math.min(1, strength));
+  if (s <= 0.01 || length <= 4) return;
+  lctx.save();
+  lctx.translate(ox, oy);
+  lctx.rotate(angle);
+  const grad = lctx.createRadialGradient(0, 0, 6, 0, 0, length);
+  grad.addColorStop(0, `rgba(0, 0, 0, ${s.toFixed(3)})`);
+  grad.addColorStop(0.45, `rgba(0, 0, 0, ${(s * 0.78).toFixed(3)})`);
+  grad.addColorStop(0.8, `rgba(0, 0, 0, ${(s * 0.34).toFixed(3)})`);
+  grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  lctx.fillStyle = grad;
+  lctx.beginPath();
+  lctx.moveTo(-6, -12);
+  lctx.arc(0, 0, length, -halfSpreadRad, halfSpreadRad);
+  lctx.lineTo(-6, 12);
+  lctx.closePath();
+  lctx.fill();
+  lctx.restore();
+}
+
+function drawAdditiveCone(
+  ctx: CanvasRenderingContext2D,
+  ox: number,
+  oy: number,
+  angle: number,
+  length: number,
+  halfSpreadRad: number,
+  rgb: string,
+  alpha: number
+) {
+  if (alpha <= 0.005) return;
+  ctx.save();
+  ctx.translate(ox, oy);
+  ctx.rotate(angle);
+  const grad = ctx.createRadialGradient(0, 0, 4, 0, 0, length);
+  grad.addColorStop(0, `rgba(${rgb}, ${alpha.toFixed(3)})`);
+  grad.addColorStop(0.5, `rgba(${rgb}, ${(alpha * 0.42).toFixed(3)})`);
+  grad.addColorStop(1, `rgba(${rgb}, 0)`);
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(0, -10);
+  ctx.arc(0, 0, length, -halfSpreadRad, halfSpreadRad);
+  ctx.lineTo(0, 10);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawAdditiveHalo(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  rgb: string,
+  alpha: number
+) {
+  if (alpha <= 0.005 || radius <= 1) return;
+  const grad = ctx.createRadialGradient(x, y, 0, x, y, radius);
+  grad.addColorStop(0, `rgba(${rgb}, ${alpha.toFixed(3)})`);
+  grad.addColorStop(0.45, `rgba(${rgb}, ${(alpha * 0.38).toFixed(3)})`);
+  grad.addColorStop(1, `rgba(${rgb}, 0)`);
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function getConsistLightAnchors(train: RenderTrain) {
+  const loco = LOCOMOTIVES[train.locomotiveId];
+  let tailX = train.x - 86;
+  const carCenters: number[] = [];
+  if (loco.hasTender) {
+    const tenderX = tailX - 48;
+    carCenters.push(tenderX);
+    tailX = tenderX - 46;
+  }
+  const carLength = 104;
+  const carGap = 16;
+  for (let i = 0; i < train.cargoCars.length; i++) {
+    const cx = tailX - carGap * 0.5 - carLength * 0.5;
+    carCenters.push(cx);
+    tailX = cx - carLength * 0.5 - carGap * 0.5;
+  }
+  const rearLampX =
+    train.cargoCars.length > 0 || loco.hasTender ? tailX + 5 : train.x - 84;
+  return { carCenters, rearLampX };
+}
+
+function getLandmarkLanterns(
+  lm: RenderLandmark
+): Array<{ x: number; y: number; r: number; rgb: string }> {
+  if (lm.kind === 'town') {
+    return [
+      { x: lm.x - 190, y: -125, r: 175, rgb: '255, 206, 118' },
+      { x: lm.x, y: -145, r: 215, rgb: '255, 214, 132' },
+      { x: lm.x + 190, y: -125, r: 175, rgb: '255, 206, 118' },
+      { x: lm.x - 95, y: -275, r: 165, rgb: '255, 198, 108' },
+      { x: lm.x + 110, y: -265, r: 165, rgb: '255, 198, 108' },
+      { x: lm.x - 115, y: 120, r: 145, rgb: '255, 204, 118' },
+      { x: lm.x + 115, y: 120, r: 145, rgb: '255, 204, 118' },
+    ];
+  }
+  if (lm.kind === 'hopetown') {
+    return [
+      { x: lm.x - 150, y: -140, r: 195, rgb: '148, 240, 230' },
+      { x: lm.x, y: -185, r: 220, rgb: '255, 218, 136' },
+      { x: lm.x + 150, y: -140, r: 195, rgb: '148, 240, 230' },
+      { x: lm.x, y: 125, r: 150, rgb: '148, 240, 230' },
+    ];
+  }
+  if (lm.kind === 'trainyard') {
+    return [
+      { x: lm.x - 165, y: -165, r: 210, rgb: '176, 214, 255' },
+      { x: lm.x, y: -185, r: 245, rgb: '255, 214, 138' },
+      { x: lm.x + 165, y: -165, r: 210, rgb: '176, 214, 255' },
+      { x: lm.x - 100, y: 120, r: 145, rgb: '255, 208, 128' },
+      { x: lm.x + 100, y: 120, r: 145, rgb: '255, 208, 128' },
+    ];
+  }
+  if (lm.kind === 'warehouse') {
+    return [
+      { x: lm.x - 105, y: -145, r: 160, rgb: '255, 198, 114' },
+      { x: lm.x + 105, y: -145, r: 160, rgb: '255, 198, 114' },
+    ];
+  }
+  // Outpost signal lanterns
+  return [
+    { x: lm.x - 65, y: -125, r: 155, rgb: '255, 212, 130' },
+    { x: lm.x + 65, y: -125, r: 155, rgb: '255, 212, 130' },
+  ];
+}
+
+function drawDayNightAtmosphereAndLights(
+  ctx: CanvasRenderingContext2D,
+  state: RenderState,
+  viewLeft: number,
+  viewRight: number,
+  viewTop: number,
+  viewBottom: number
+) {
+  const { width, height, zoom, train, time } = state;
+  const cycle = evaluateDayCycle(state.dayProgress);
+  const { carCenters, rearLampX } = getConsistLightAnchors(train);
+  const flicker = 0.94 + Math.sin(time * 13.7) * 0.04 + Math.sin(time * 29.1) * 0.02;
+  const mainBeamLen = 620 + train.upgrades.steamBoiler * 45;
+  const searchlightLen = 400 + train.upgrades.cabFlak * 22;
+
+  // 1. Dynamic Cut-Out Darkness Lightmap (active whenever dusk, night, or dawn sets in)
+  if (cycle.darkness > 0.015) {
+    const lctx = ensureOverworldLightCanvas(width, height);
+    if (lctx && overworldLightCanvas) {
+      lctx.save();
+      lctx.globalCompositeOperation = 'source-over';
+      lctx.clearRect(0, 0, overworldLightCanvas.width, overworldLightCanvas.height);
+
+      // Ambient dusk / twilight / moonlit night wash
+      const [ar, ag, ab] = cycle.ambientRgb;
+      lctx.fillStyle = `rgba(${ar}, ${ag}, ${ab}, ${cycle.darkness.toFixed(3)})`;
+      lctx.fillRect(0, 0, overworldLightCanvas.width, overworldLightCanvas.height);
+
+      // Transform lightmap into exact world coordinates
+      lctx.translate(width * 0.5 + state.shakeX, height * 0.5 + state.shakeY);
+      lctx.scale(zoom, zoom);
+      lctx.translate(-state.cameraX, -state.cameraY);
+      lctx.globalCompositeOperation = 'destination-out';
+
+      // --- LOCOMOTIVE LIGHTS ---
+      if (train.lightsOn) {
+        // Primary High-Beam Headlamp Cone (+X down the track)
+        punchConeLight(lctx, train.x + 74, train.y, 0, mainBeamLen, 0.34, 0.98 * flicker);
+        // Twin Buffer-Beam Wide Side-Spill Lamps
+        punchConeLight(lctx, train.x + 78, train.y - 23, -0.18, mainBeamLen * 0.52, 0.38, 0.72);
+        punchConeLight(lctx, train.x + 78, train.y + 23, 0.18, mainBeamLen * 0.52, 0.38, 0.72);
+        // Aimable Cab-Roof Tactical Searchlight (follows cursor aimAngle!)
+        punchConeLight(lctx, train.x - 16, train.y, train.aimAngle, searchlightLen, 0.24, 0.88);
+        // Bright close halo around the locomotive nose & cab
+        punchRadialLight(lctx, train.x + 76, train.y, 16, 180, 0.86);
+        punchRadialLight(lctx, train.x - 18, train.y, 20, 170, 0.82);
+        // Reverse backup spotlight when backing up
+        if (train.vx < -10) {
+          punchConeLight(lctx, rearLampX, train.y, Math.PI, 350, 0.32, 0.82);
+        }
+        // Coupled freight car & tender lantern pools
+        for (const cx of carCenters) {
+          punchRadialLight(lctx, cx, train.y, 10, 112, 0.62);
+        }
+        // Rear crimson tail-lamp spill
+        punchRadialLight(lctx, rearLampX - 6, train.y, 6, 110, 0.68);
+      } else {
+        // Even with headlamps off, the firebox & cab dash keep a faint intimate ember glow
+        punchRadialLight(lctx, train.x - 24, train.y, 8, 95, 0.48 * flicker);
+        punchRadialLight(lctx, train.x + 58, train.y, 4, 58, 0.35 * flicker);
+      }
+
+      // --- DYNAMIC COMBAT LIGHTS (Muzzle flashes, flamethrowers, tesla arcs, explosives) ---
+      if (train.muzzleFlash > 0.05) {
+        const fx = train.x - 16 + Math.cos(train.aimAngle) * 32;
+        const fy = train.y + Math.sin(train.aimAngle) * 32;
+        punchRadialLight(lctx, fx, fy, 18, 220, Math.min(1, train.muzzleFlash * 1.2));
+      }
+      if (train.portFlash > 0.05 || train.starboardFlash > 0.05 || train.flakFlash > 0.05 || train.siegeFlash > 0.05) {
+        punchRadialLight(lctx, train.x + 10, train.y, 24, 210, 0.85);
+      }
+      if (train.upgrades.flameSponsons > 0 && train.flameActiveTimer > 0) {
+        punchConeLight(lctx, train.x + 12, train.y - 34, -Math.PI * 0.5, 230, 0.45, 0.9);
+        punchConeLight(lctx, train.x + 12, train.y + 34, Math.PI * 0.5, 230, 0.45, 0.9);
+      }
+      if (train.steamBlastTimer > 0) {
+        punchRadialLight(lctx, train.x, train.y, 40, train.steamBlastRadius * 0.85, 0.6);
+      }
+      for (const arc of state.lightningArcs) {
+        for (const pt of arc.points) {
+          punchRadialLight(lctx, pt.x, pt.y, 8, 125, arc.alpha * 0.85);
+        }
+      }
+      for (const p of state.projectiles) {
+        if (p.isExplosive || p.isFlak) {
+          punchRadialLight(lctx, p.x, p.y, 4, 92, 0.72);
+        } else if (!p.fromEnemy) {
+          punchRadialLight(lctx, p.x, p.y, 2, 46, 0.42);
+        }
+      }
+      for (const pt of state.particles) {
+        if (pt.kind === 'ring' || pt.kind === 'spark') {
+          const r = pt.kind === 'ring' ? Math.max(80, pt.size * 1.4) : 42;
+          punchRadialLight(lctx, pt.x, pt.y, 4, r, pt.alpha * 0.65);
+        }
+      }
+
+      // --- TOWN, STATION, HOPETOWN, TRAINYARD & WAREHOUSE LANTERNS ---
+      if (cycle.nightFactor > 0.1) {
+        const lanternPower = Math.min(1, cycle.nightFactor * 1.15);
+        for (const lm of state.landmarks) {
+          if (lm.x + 420 < viewLeft || lm.x - 420 > viewRight) continue;
+          const lanterns = getLandmarkLanterns(lm);
+          for (const lan of lanterns) {
+            punchRadialLight(lctx, lan.x, lan.y, 14, lan.r, 0.86 * lanternPower);
+          }
+        }
+      }
+
+      lctx.restore();
+
+      // Composite darkness map onto main viewport
+      ctx.drawImage(overworldLightCanvas, 0, 0, width, height);
+    }
+  }
+
+  // 2. Additive Warm Light Bloom (Headlamp Volumetrics, Firebox, Tail-Lamp, Station Lamps & Fireflies)
+  ctx.save();
+  ctx.translate(width * 0.5 + state.shakeX, height * 0.5 + state.shakeY);
+  ctx.scale(zoom, zoom);
+  ctx.translate(-state.cameraX, -state.cameraY);
+  ctx.globalCompositeOperation = 'lighter';
+
+  const nightBoost = 0.25 + cycle.nightFactor * 0.75;
+
+  if (train.lightsOn) {
+    // Warm golden volumetric headlamp beam
+    drawAdditiveCone(
+      ctx,
+      train.x + 76,
+      train.y,
+      0,
+      mainBeamLen * 0.96,
+      0.3,
+      '255, 224, 148',
+      (0.14 + cycle.nightFactor * 0.28) * flicker
+    );
+    // Hot narrow center filament core
+    drawAdditiveCone(
+      ctx,
+      train.x + 76,
+      train.y,
+      0,
+      mainBeamLen * 0.65,
+      0.11,
+      '255, 246, 210',
+      (0.10 + cycle.nightFactor * 0.22) * flicker
+    );
+    // Aimable roof searchlight beam
+    drawAdditiveCone(
+      ctx,
+      train.x - 16,
+      train.y,
+      train.aimAngle,
+      searchlightLen * 0.92,
+      0.21,
+      '255, 232, 174',
+      0.08 + cycle.nightFactor * 0.2
+    );
+    // Bright headlamp lens flare & twin buffer lamp glows
+    drawAdditiveHalo(ctx, train.x + 79, train.y, 34, '255, 244, 198', 0.42 * nightBoost);
+    drawAdditiveHalo(ctx, train.x + 80, train.y - 23, 20, '255, 226, 142', 0.34 * nightBoost);
+    drawAdditiveHalo(ctx, train.x + 80, train.y + 23, 20, '255, 226, 142', 0.34 * nightBoost);
+
+    // Reverse backup glow when backing up
+    if (train.vx < -10) {
+      drawAdditiveCone(
+        ctx,
+        rearLampX,
+        train.y,
+        Math.PI,
+        310,
+        0.28,
+        '255, 214, 146',
+        0.1 + cycle.nightFactor * 0.2
+      );
+    }
+
+    // Crimson rear tail-lantern bloom
+    drawAdditiveHalo(ctx, rearLampX - 4, train.y, 44, '255, 68, 62', 0.24 + cycle.nightFactor * 0.38);
+
+    // Subtle brass side-lantern glow along coupled freight cars
+    for (const cx of carCenters) {
+      drawAdditiveHalo(ctx, cx, train.y, 46, '255, 204, 118', cycle.nightFactor * 0.14);
+    }
+  }
+
+  // Warm pulsing coal-firebox & cab interior glow (visible especially at dusk/night)
+  if (cycle.nightFactor > 0.08 || train.lightsOn) {
+    const fireboxAlpha = (0.08 + cycle.nightFactor * 0.24) * flicker;
+    drawAdditiveHalo(ctx, train.x - 36, train.y, 64, '255, 138, 44', fireboxAlpha);
+    drawAdditiveHalo(ctx, train.x + 58, train.y, 26, '255, 118, 36', fireboxAlpha * 0.8);
+  }
+
+  // Station, Town, HopeTown, Trainyard & Warehouse glowing lantern halos at dusk/night
+  if (cycle.nightFactor > 0.14) {
+    const lanAlpha = cycle.nightFactor * 0.26;
+    for (const lm of state.landmarks) {
+      if (lm.x + 420 < viewLeft || lm.x - 420 > viewRight) continue;
+      for (const lan of getLandmarkLanterns(lm)) {
+        drawAdditiveHalo(ctx, lan.x, lan.y, lan.r * 0.55, lan.rgb, lanAlpha);
+        // Crisp warm lantern bulb core
+        ctx.fillStyle = `rgba(${lan.rgb}, ${(cycle.nightFactor * 0.85).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(lan.x, lan.y, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // Drifting golden countryside fireflies over the grassy meadows at dusk/night
+  if (cycle.nightFactor > 0.28) {
+    const ffIntensity = (cycle.nightFactor - 0.28) / 0.72;
+    const cellSize = 360;
+    const startCol = Math.floor(viewLeft / cellSize);
+    const endCol = Math.ceil(viewRight / cellSize);
+    for (let col = startCol; col <= endCol; col++) {
+      for (let i = 0; i < 3; i++) {
+        const seed = col * 19.3 + i * 7.13;
+        const h1 = hash2d(seed);
+        const h2 = hash2d(seed + 41.7);
+        const side = h2 > 0.5 ? 1 : -1;
+        const fx =
+          col * cellSize +
+          h1 * cellSize +
+          Math.sin(time * (0.9 + h2) + seed) * 26;
+        const fy =
+          side * (115 + hash2d(seed + 99) * 340) +
+          Math.cos(time * (1.1 + h1) + seed) * 18;
+        if (fy < viewTop || fy > viewBottom) continue;
+        const pulse = Math.max(0, Math.sin(time * (2.6 + h1 * 2.2) + seed * 5));
+        if (pulse <= 0.05) continue;
+        const alpha = pulse * ffIntensity * 0.75;
+        drawAdditiveHalo(ctx, fx, fy, 11, '218, 255, 130', alpha * 0.65);
+        ctx.fillStyle = `rgba(244, 255, 178, ${alpha.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(fx, fy, 2.0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  ctx.restore();
+
+  // 3. Screen-Space Atmospheric Glaze (Golden Hour / Dawn Sunlight & Moonlit Framing)
+  const [gr, gg, gb] = cycle.glazeRgb;
+  if (cycle.warmGlaze > 0.02) {
+    const sunGrad = ctx.createLinearGradient(0, 0, width * 0.85, height);
+    sunGrad.addColorStop(0, `rgba(${gr}, ${gg}, ${gb}, ${(cycle.warmGlaze * 0.68).toFixed(3)})`);
+    sunGrad.addColorStop(0.55, `rgba(${gr}, ${gg}, ${gb}, ${(cycle.warmGlaze * 0.22).toFixed(3)})`);
+    sunGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = sunGrad;
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  // Subtle framing gradient that shifts naturally between sunlit meadow and moonlit night
+  const rimGrad = ctx.createRadialGradient(
+    width * 0.5,
+    height * 0.5,
+    Math.min(width, height) * 0.34,
+    width * 0.5,
+    height * 0.5,
+    Math.max(width, height) * 0.8
+  );
+  rimGrad.addColorStop(0, `rgba(${gr}, ${gg}, ${gb}, ${(0.04 * (1 - cycle.nightFactor)).toFixed(3)})`);
+  rimGrad.addColorStop(
+    1,
+    cycle.nightFactor > 0.4
+      ? `rgba(8, 14, 30, ${(0.24 * cycle.nightFactor).toFixed(3)})`
+      : 'rgba(32, 56, 22, 0.12)'
+  );
+  ctx.fillStyle = rimGrad;
+  ctx.fillRect(0, 0, width, height);
+}
+

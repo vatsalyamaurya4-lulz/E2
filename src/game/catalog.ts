@@ -19,6 +19,9 @@ export const WEAPON_ORDER: WeaponId[] = [
   'launcher',
 ];
 
+export const MAX_WEAPON_LEVEL = 25;
+export const BASE_MAX_TRAIN_UPGRADE_LEVEL = 25;
+
 export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
   pistol: {
     id: 'pistol',
@@ -26,22 +29,24 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
     shortName: 'Pistol',
     hotkey: '1',
     description:
-      'Reliable .45 railway sidearm. Crisp accuracy, fast reload, steady stopping power.',
+      'Reliable .45 railway sidearm that evolves into a high-velocity piercing hand-cannon by Lv 25.',
     unlockCost: 0,
-    upgradeCosts: [45, 95, 175],
+    baseUpgradeCost: 45,
+    upgradeCostGrowth: 1.24,
     baseDamage: 24,
-    damagePerLevel: 11,
+    damagePerLevel: 14,
     fireIntervalMs: 260,
-    fireIntervalStepMs: 24,
+    fireIntervalStepMs: 8,
+    minFireIntervalMs: 72,
     magSize: 12,
-    magPerLevel: 3,
+    magPerLevel: 2,
     reloadMs: 950,
     pellets: 1,
-    spreadRad: 0.03,
-    projectileSpeed: 980,
+    spreadRad: 0.028,
+    projectileSpeed: 1020,
     pierce: 1,
     explosiveRadius: 0,
-    knockback: 110,
+    knockback: 115,
     color: '#F7C95C',
   },
   shotgun: {
@@ -50,22 +55,24 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
     shortName: 'Shotgun',
     hotkey: '2',
     description:
-      '12-gauge pump scattergun. Blasts wide arcs of buckshot with heavy crowd knockback.',
+      '12-gauge scattergun that scales up to a 16-pellet wall-of-lead shredder at high levels.',
     unlockCost: 75,
-    upgradeCosts: [90, 170, 290],
+    baseUpgradeCost: 85,
+    upgradeCostGrowth: 1.245,
     baseDamage: 18,
-    damagePerLevel: 7,
-    fireIntervalMs: 650,
-    fireIntervalStepMs: 55,
+    damagePerLevel: 9,
+    fireIntervalMs: 640,
+    fireIntervalStepMs: 20,
+    minFireIntervalMs: 175,
     magSize: 6,
-    magPerLevel: 2,
+    magPerLevel: 1,
     reloadMs: 1350,
     pellets: 6,
     spreadRad: 0.34,
-    projectileSpeed: 860,
+    projectileSpeed: 880,
     pierce: 1,
     explosiveRadius: 0,
-    knockback: 220,
+    knockback: 225,
     color: '#FF9E40',
   },
   smg: {
@@ -74,22 +81,24 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
     shortName: 'SMG',
     hotkey: '3',
     description:
-      'Rapid-fire workshop submachine gun. Tears through sprinting runners and flanks.',
+      'Rapid-fire workshop submachine gun that escalates into a hyper-RPM bullet hose with drum mags.',
     unlockCost: 140,
-    upgradeCosts: [120, 220, 360],
+    baseUpgradeCost: 115,
+    upgradeCostGrowth: 1.25,
     baseDamage: 16,
-    damagePerLevel: 6,
-    fireIntervalMs: 105,
-    fireIntervalStepMs: 10,
+    damagePerLevel: 8,
+    fireIntervalMs: 108,
+    fireIntervalStepMs: 3.2,
+    minFireIntervalMs: 36,
     magSize: 32,
-    magPerLevel: 8,
+    magPerLevel: 6,
     reloadMs: 1250,
     pellets: 1,
-    spreadRad: 0.11,
-    projectileSpeed: 960,
+    spreadRad: 0.1,
+    projectileSpeed: 980,
     pierce: 1,
     explosiveRadius: 0,
-    knockback: 65,
+    knockback: 68,
     color: '#FFE07D',
   },
   rifle: {
@@ -98,22 +107,24 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
     shortName: 'Rifle',
     hotkey: '4',
     description:
-      'High-velocity heavy carbine. Pierces straight through lined-up zombies and brute armor.',
+      'High-velocity heavy carbine that pierces straight through entire columns of brutes and bosses.',
     unlockCost: 240,
-    upgradeCosts: [165, 290, 460],
+    baseUpgradeCost: 155,
+    upgradeCostGrowth: 1.255,
     baseDamage: 68,
-    damagePerLevel: 28,
-    fireIntervalMs: 520,
-    fireIntervalStepMs: 45,
+    damagePerLevel: 34,
+    fireIntervalMs: 510,
+    fireIntervalStepMs: 16,
+    minFireIntervalMs: 135,
     magSize: 8,
     magPerLevel: 2,
     reloadMs: 1400,
     pellets: 1,
-    spreadRad: 0.012,
-    projectileSpeed: 1380,
+    spreadRad: 0.01,
+    projectileSpeed: 1440,
     pierce: 4,
     explosiveRadius: 0,
-    knockback: 260,
+    knockback: 270,
     color: '#9BE5FF',
   },
   launcher: {
@@ -122,25 +133,45 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
     shortName: 'Launcher',
     hotkey: '5',
     description:
-      'Fires pressurized incendiary shells that detonate in wide shockwaves across swarms.',
+      'Pressurized incendiary mortar that scales into a multi-shell siege obliterator with massive shockwaves.',
     unlockCost: 380,
-    upgradeCosts: [240, 410, 650],
+    baseUpgradeCost: 220,
+    upgradeCostGrowth: 1.26,
     baseDamage: 95,
-    damagePerLevel: 38,
-    fireIntervalMs: 880,
-    fireIntervalStepMs: 75,
+    damagePerLevel: 48,
+    fireIntervalMs: 860,
+    fireIntervalStepMs: 25,
+    minFireIntervalMs: 240,
     magSize: 4,
     magPerLevel: 1,
     reloadMs: 1750,
     pellets: 1,
     spreadRad: 0.04,
-    projectileSpeed: 680,
+    projectileSpeed: 710,
     pierce: 1,
-    explosiveRadius: 115,
-    knockback: 360,
+    explosiveRadius: 118,
+    knockback: 380,
     color: '#FF6B35',
   },
 };
+
+export function getWeaponUpgradeCost(id: WeaponId, currentLevel: number): number {
+  if (currentLevel >= MAX_WEAPON_LEVEL) return 0;
+  const def = WEAPONS[id];
+  const step = Math.max(0, currentLevel - 1);
+  const raw = def.baseUpgradeCost * Math.pow(def.upgradeCostGrowth, step) + step * 55;
+  return Math.round(raw / 5) * 5;
+}
+
+export function getUpgradeTierBadge(level: number, maxLevel: number): string {
+  if (level <= 0) return 'Not Installed';
+  if (level >= maxLevel) return 'Apex Monster';
+  if (level >= 20) return 'Titan Dreadnought';
+  if (level >= 15) return 'Dreadnought';
+  if (level >= 10) return 'Overcharged';
+  if (level >= 5) return 'Heavy Reinforced';
+  return 'Standard';
+}
 
 export const LOCOMOTIVE_ORDER: LocomotiveId[] = [
   'e2',
@@ -167,10 +198,10 @@ export const LOCOMOTIVES: Record<LocomotiveId, LocomotiveDefinition> = {
     extraArmament: false,
     hasTender: false,
     summary:
-      'Standard Brighton 0-6-0T extended side-tank engine. Balanced baseline with no buffs or penalties.',
+      'Standard Brighton 0-6-0T extended side-tank engine. Balanced baseline supporting all 15 train upgrades up to Lv 25.',
     buffs: [
-      'Standard Lv 4 max on all train upgrades',
-      '2 coupled cargo car limit',
+      'Standard Lv 25 max on all 15 train upgrades',
+      '2 base coupled cargo car limit (expandable with Freight Coupling)',
       'Balanced handling and reliability',
     ],
   },
@@ -187,14 +218,14 @@ export const LOCOMOTIVES: Record<LocomotiveId, LocomotiveDefinition> = {
     extraUpgradeLevels: 1,
     maxSpeedKmhOverride: null,
     cargoCapacity: 2,
-    bonusHullHp: 25,
+    bonusHullHp: 60,
     extraArmament: false,
     hasTender: false,
     summary:
-      'Heavy steel-framed gray Brighton E1 shunter built to accept an extra tier of dreadnought weaponry.',
+      'Heavy steel-framed gray Brighton E1 shunter built to accept an extra Apex tier on every dreadnought system.',
     buffs: [
-      '+1 extra upgrade level on EVERY train upgrade (Max Lv 5)',
-      'Industrial gray reinforced chassis (+25 Base Hull HP)',
+      '+1 extra upgrade level on EVERY train upgrade (Max Lv 26)',
+      'Industrial gray reinforced chassis (+60 Base Hull HP)',
     ],
   },
   caledonian_812: {
@@ -210,15 +241,15 @@ export const LOCOMOTIVES: Record<LocomotiveId, LocomotiveDefinition> = {
     extraUpgradeLevels: 1,
     maxSpeedKmhOverride: 230,
     cargoCapacity: 2,
-    bonusHullHp: 45,
+    bonusHullHp: 110,
     extraArmament: false,
     hasTender: true,
     summary:
-      'High-pressure Scottish express freight tender locomotive capable of blistering 230 km/h runs across the green valleys.',
+      'High-pressure Scottish express freight tender locomotive capable of blistering 230+ km/h runs across the green valleys.',
     buffs: [
-      '+1 extra upgrade level on EVERY train upgrade (Max Lv 5)',
-      '230 km/h Max Speed & rapid express acceleration',
-      'Coupled 6-wheel coal tender (+45 Base Hull HP)',
+      '+1 extra upgrade level on EVERY train upgrade (Max Lv 26)',
+      '230+ km/h Express Max Speed & rapid acceleration',
+      'Coupled 6-wheel coal tender (+110 Base Hull HP)',
     ],
   },
   pannier_tank: {
@@ -234,16 +265,16 @@ export const LOCOMOTIVES: Record<LocomotiveId, LocomotiveDefinition> = {
     extraUpgradeLevels: 1,
     maxSpeedKmhOverride: null,
     cargoCapacity: 4,
-    bonusHullHp: 85,
+    bonusHullHp: 180,
     extraArmament: true,
     hasTender: false,
     summary:
-      'Armored Great Western 5700-class heavy hauler bristling with extra twin nose cannons and double freight hauling capacity.',
+      'Armored Great Western 5700-class heavy hauler bristling with extra twin nose cannons and double base freight hauling capacity.',
     buffs: [
-      '+1 extra upgrade level on EVERY train upgrade (Max Lv 5)',
+      '+1 extra upgrade level on EVERY train upgrade (Max Lv 26)',
       'Extra Armament: Built-in twin forward cannons & +25% turret damage',
-      '4 coupled cargo car limit (double hauling profits!)',
-      '+85 Base Hull HP heavy pannier framing',
+      '4 base coupled cargo car limit (up to 7 cars with Freight Coupling!)',
+      '+180 Base Hull HP heavy pannier framing',
     ],
   },
 };
@@ -258,125 +289,251 @@ export const TRAIN_UPGRADE_ORDER: TrainUpgradeId[] = [
   'teslaCoil',
   'reactiveSpikes',
   'siegeMortar',
+  'gatlingBunker',
+  'railgunCannon',
+  'rocketBattery',
+  'repairDrone',
+  'shockBumper',
+  'freightBooster',
 ];
 
 export const TRAIN_UPGRADES: Record<TrainUpgradeId, TrainUpgradeDefinition> = {
   ramPlow: {
     id: 'ramPlow',
     name: 'Spiked Ram Plow',
+    category: 'armor',
     description:
-      'Bolts a massive wedge cowcatcher onto the front buffer beam. Crushes zombies and track barricades at speed.',
-    baseMaxLevel: 4,
-    costs: [65, 135, 240, 390, 620],
+      'Bolts a colossal reinforced wedge cowcatcher onto the front buffers. Pulverizes zombies and barricades at speed.',
+    baseMaxLevel: BASE_MAX_TRAIN_UPGRADE_LEVEL,
+    baseCost: 65,
+    costGrowth: 1.24,
     effectSummary: (lvl) =>
       lvl === 0
         ? 'Unarmored buffers (low ram damage)'
-        : `Lv ${lvl}: ${45 + lvl * 48} ram damage, -${Math.min(90, lvl * 18)}% front impact`,
+        : `Lv ${lvl}: ${45 + lvl * 42} ram dmg, -${Math.min(96, 15 + lvl * 3.5).toFixed(0)}% front impact`,
   },
   boilerArmor: {
     id: 'boilerArmor',
     name: 'Riveted Dreadnought Armor',
+    category: 'armor',
     description:
-      'Welds layered scrap steel skirts and sloped cab plating over the locomotive, massively raising hull durability.',
-    baseMaxLevel: 4,
-    costs: [70, 145, 260, 420, 680],
+      'Welds multi-layer dreadnought steel skirts and sloped bunker plating across the locomotive for monstrous hull durability.',
+    baseMaxLevel: BASE_MAX_TRAIN_UPGRADE_LEVEL,
+    baseCost: 75,
+    costGrowth: 1.245,
     effectSummary: (lvl) =>
       lvl === 0
         ? 'Standard iron casing (+0 Hull HP)'
-        : `Lv ${lvl}: +${lvl * 65} Max Hull HP, -${Math.min(45, lvl * 9)}% claw damage`,
+        : `Lv ${lvl}: +${(lvl * 75).toLocaleString()} Max Hull HP, -${Math.min(75, Math.round(lvl * 3.2))}% claw dmg`,
   },
   tankTurrets: {
     id: 'tankTurrets',
     name: 'Side-Tank Auto-Turrets',
+    category: 'weapons',
     description:
-      'Mounts automated swivel guns atop the water tanks to track and mow down flanking zombies continuously.',
-    baseMaxLevel: 4,
-    costs: [95, 185, 320, 500, 780],
-    effectSummary: (lvl) => {
-      if (lvl === 0) return 'No side turrets mounted';
-      if (lvl === 1) return 'Lv 1: Port tank auto-gun';
-      if (lvl === 2) return 'Lv 2: Port & Starboard twin mounts';
-      if (lvl === 3) return 'Lv 3: Rapid dual-feed side turrets';
-      if (lvl === 4) return 'Lv 4: Heavy armor-piercing twin turrets';
-      return 'Lv 5: Overcharged quad-feed piercing rail-turrets';
-    },
+      'Automated swivel guns atop both side tanks scaling from single mount up to hyper-velocity quad-piercing turrets.',
+    baseMaxLevel: BASE_MAX_TRAIN_UPGRADE_LEVEL,
+    baseCost: 95,
+    costGrowth: 1.25,
+    effectSummary: (lvl) =>
+      lvl === 0
+        ? 'No side turrets mounted'
+        : `Lv ${lvl}: ${lvl === 1 ? 'Port gun' : 'Twin mounts'} · ${Math.round(14 + lvl * 8.5)} dmg, pierce ${1 + Math.floor(lvl / 4)}`,
   },
   cabFlak: {
     id: 'cabFlak',
     name: 'Cab Roof Autocannon',
+    category: 'weapons',
     description:
-      'Installs a 360-degree explosive flak cannon on the rear deck prioritizing Brutes, Spitters, and Bosses.',
-    baseMaxLevel: 4,
-    costs: [150, 270, 440, 680, 980],
+      '360-degree explosive flak battery on the rear deck firing rapid blast shells at Brutes, Spitters, and Bosses.',
+    baseMaxLevel: BASE_MAX_TRAIN_UPGRADE_LEVEL,
+    baseCost: 145,
+    costGrowth: 1.25,
     effectSummary: (lvl) =>
       lvl === 0
         ? 'Unarmed rear roof'
-        : `Lv ${lvl}: Auto explosive shells (${45 + lvl * 32} blast dmg)`,
+        : `Lv ${lvl}: ${48 + lvl * 30} blast dmg · ${lvl >= 12 ? 'Twin-salvo' : 'Auto'} flak (${90 + lvl * 6}px AoE)`,
   },
   steamBoiler: {
     id: 'steamBoiler',
     name: 'Overclocked Steam Boiler',
+    category: 'utility',
     description:
-      'Upgrades coal firebox pressure for higher top speed, brisk acceleration, and a wider scalding Steam Blast.',
-    baseMaxLevel: 4,
-    costs: [80, 160, 280, 440, 680],
+      'Superheats boiler pressure for blistering top speeds, brisk acceleration, and colossal scalding Steam Blasts.',
+    baseMaxLevel: BASE_MAX_TRAIN_UPGRADE_LEVEL,
+    baseCost: 85,
+    costGrowth: 1.235,
     effectSummary: (lvl) =>
       lvl === 0
         ? 'Standard boiler pressure'
-        : `Lv ${lvl}: +${lvl * 18} km/h boost, +${lvl * 32}% Steam Blast power`,
+        : `Lv ${lvl}: +${lvl * 10} km/h speed, ${44 + lvl * 28} Steam Blast dmg (${185 + lvl * 16}px radius)`,
   },
   flameSponsons: {
     id: 'flameSponsons',
     name: 'Flamethrower Sponsons',
+    category: 'weapons',
     description:
-      'Bolts pressurized coal-oil flame projectors along both flanks to incinerate swarming zombies in scorching arcs.',
-    baseMaxLevel: 4,
-    costs: [160, 290, 470, 720, 1040],
+      'Twin coal-oil inferno projectors along both flanks incinerating swarming packs in scorching firestorms.',
+    baseMaxLevel: BASE_MAX_TRAIN_UPGRADE_LEVEL,
+    baseCost: 155,
+    costGrowth: 1.25,
     effectSummary: (lvl) =>
       lvl === 0
         ? 'No flank flamethrowers installed'
-        : `Lv ${lvl}: Auto twin flame jets (${18 + lvl * 13} burn dmg, ${175 + lvl * 28}px reach)`,
+        : `Lv ${lvl}: ${20 + lvl * 14} burn dmg/tick, ${175 + lvl * 11}px wall of fire`,
   },
   teslaCoil: {
     id: 'teslaCoil',
     name: 'Boiler Arc Tesla Spire',
+    category: 'heavy',
     description:
-      'Mounts a crackling copper dynamo spire atop the boiler that chains high-voltage lightning between nearby infected.',
-    baseMaxLevel: 4,
-    costs: [210, 360, 560, 840, 1180],
+      'High-voltage copper dynamo spire atop the boiler chaining blinding arcs of lightning through hordes.',
+    baseMaxLevel: BASE_MAX_TRAIN_UPGRADE_LEVEL,
+    baseCost: 210,
+    costGrowth: 1.255,
     effectSummary: (lvl) =>
       lvl === 0
         ? 'No electrical defense spire'
-        : `Lv ${lvl}: Chains to ${1 + lvl} zombies (${34 + lvl * 22} arc dmg + brief stun)`,
+        : `Lv ${lvl}: Chains to ${Math.min(18, 2 + Math.floor(lvl * 0.7))} zombies (${36 + lvl * 24} arc dmg + stun)`,
   },
   reactiveSpikes: {
     id: 'reactiveSpikes',
     name: 'Saw-Skirt & Iron Cage',
+    category: 'armor',
     description:
-      'Wraps the lower footplate in barbed steel girders and spinning saw-fenders that shred zombies touching the hull.',
-    baseMaxLevel: 4,
-    costs: [130, 240, 390, 600, 880],
+      'Barbed steel girders and spinning saw-fenders wrapping the running boards to shred any zombie touching the train.',
+    baseMaxLevel: BASE_MAX_TRAIN_UPGRADE_LEVEL,
+    baseCost: 130,
+    costGrowth: 1.24,
     effectSummary: (lvl) =>
       lvl === 0
         ? 'Exposed running boards'
-        : `Lv ${lvl}: ${24 + lvl * 22} thorns dmg on contact, -${lvl * 8}% acid damage`,
+        : `Lv ${lvl}: ${26 + lvl * 24} contact thorns dmg, -${Math.min(80, Math.round(lvl * 3.2))}% acid dmg`,
   },
   siegeMortar: {
     id: 'siegeMortar',
     name: 'Foredeck Siege Howitzer',
+    category: 'heavy',
     description:
-      'Installs a heavy iron bunker-buster mortar on the forward deck that lobs high-explosive shells into thick packs.',
-    baseMaxLevel: 4,
-    costs: [260, 440, 680, 980, 1360],
+      'Heavy bunker-buster artillery mounted on the forward deck lobbing earth-shaking explosive shells.',
+    baseMaxLevel: BASE_MAX_TRAIN_UPGRADE_LEVEL,
+    baseCost: 260,
+    costGrowth: 1.26,
     effectSummary: (lvl) =>
       lvl === 0
         ? 'No siege artillery mounted'
-        : `Lv ${lvl}: Long-range barrage (${105 + lvl * 48} AoE dmg every ${Math.max(1.4, 3.6 - lvl * 0.44).toFixed(1)}s)`,
+        : `Lv ${lvl}: ${110 + lvl * 54} AoE dmg (${125 + lvl * 7}px blast every ${Math.max(0.65, 3.4 - lvl * 0.12).toFixed(2)}s)`,
+  },
+  gatlingBunker: {
+    id: 'gatlingBunker',
+    name: 'Twin Roof Rotary Gatlings',
+    category: 'weapons',
+    description:
+      'Dual brass rotary miniguns mounted aft of the funnel pouring relentless streams of high-RPM tracer fire.',
+    baseMaxLevel: BASE_MAX_TRAIN_UPGRADE_LEVEL,
+    baseCost: 340,
+    costGrowth: 1.255,
+    effectSummary: (lvl) =>
+      lvl === 0
+        ? 'No rotary gatling pods mounted'
+        : `Lv ${lvl}: Twin miniguns · ${Math.round(16 + lvl * 9)} dmg/round at ${Math.min(22, 6 + lvl * 0.65).toFixed(1)} rps`,
+  },
+  railgunCannon: {
+    id: 'railgunCannon',
+    name: 'Overdrive Spinal Railgun',
+    category: 'heavy',
+    description:
+      'Electromagnetic railgun spine running down the boiler that fires piercing hyper-velocity beams through entire swarms.',
+    baseMaxLevel: BASE_MAX_TRAIN_UPGRADE_LEVEL,
+    baseCost: 520,
+    costGrowth: 1.265,
+    effectSummary: (lvl) =>
+      lvl === 0
+        ? 'No electromagnetic railgun installed'
+        : `Lv ${lvl}: ${165 + lvl * 78} rail dmg · Pierces ${6 + Math.floor(lvl * 0.6)} targets`,
+  },
+  rocketBattery: {
+    id: 'rocketBattery',
+    name: 'Salvo Rocket Pods',
+    category: 'heavy',
+    description:
+      'Side-mounted dreadnought missile racks launching multi-rocket explosive salvos at zombie clusters.',
+    baseMaxLevel: BASE_MAX_TRAIN_UPGRADE_LEVEL,
+    baseCost: 440,
+    costGrowth: 1.26,
+    effectSummary: (lvl) =>
+      lvl === 0
+        ? 'No salvo rocket racks mounted'
+        : `Lv ${lvl}: Fires ${2 + Math.floor(lvl / 4)} rockets (${72 + lvl * 34} blast dmg each)`,
+  },
+  repairDrone: {
+    id: 'repairDrone',
+    name: 'Auto-Weld Hull Regenerator',
+    category: 'utility',
+    description:
+      'Pressurized steam-weld manifold that continuously seals hull breaches and regenerates locomotive HP automatically.',
+    baseMaxLevel: BASE_MAX_TRAIN_UPGRADE_LEVEL,
+    baseCost: 290,
+    costGrowth: 1.245,
+    effectSummary: (lvl) =>
+      lvl === 0
+        ? 'Manual repairs only (unless Dr. Lind is aboard)'
+        : `Lv ${lvl}: Auto-repairs +${(2.2 + lvl * 2.1).toFixed(1)} Hull HP every second`,
+  },
+  shockBumper: {
+    id: 'shockBumper',
+    name: 'Voltaic Shockwave Buffers',
+    category: 'armor',
+    description:
+      'Electrified front impact capacitors that unleash kinetic shockwaves whenever you plow through zombies.',
+    baseMaxLevel: BASE_MAX_TRAIN_UPGRADE_LEVEL,
+    baseCost: 310,
+    costGrowth: 1.25,
+    effectSummary: (lvl) =>
+      lvl === 0
+        ? 'Standard steel front buffers'
+        : `Lv ${lvl}: Ramming triggers ${120 + lvl * 10}px shockwave (${55 + lvl * 30} AoE dmg)`,
+  },
+  freightBooster: {
+    id: 'freightBooster',
+    name: 'Heavy Coupling & Coin Magnet',
+    category: 'utility',
+    description:
+      'Reinforces drawbars to haul extra cargo cars (+1 at Lv 5, +2 at Lv 12, +3 at Lv 20) and multiplies coin pickups.',
+    baseMaxLevel: BASE_MAX_TRAIN_UPGRADE_LEVEL,
+    baseCost: 240,
+    costGrowth: 1.24,
+    effectSummary: (lvl) => {
+      if (lvl === 0) return 'Standard drawbar & coin pickup range';
+      const extraCars = (lvl >= 5 ? 1 : 0) + (lvl >= 12 ? 1 : 0) + (lvl >= 20 ? 1 : 0);
+      return `Lv ${lvl}: +${extraCars} Max Cargo Cars, +${lvl * 6}% coin yield, ${Math.round(180 + lvl * 18)}px magnet`;
+    },
   },
 };
 
+export function getTrainUpgradeCost(
+  id: TrainUpgradeId,
+  currentLevel: number,
+  locomotiveId: LocomotiveId
+): number {
+  const maxLvl = getMaxTrainUpgradeLevel(id, locomotiveId);
+  if (currentLevel >= maxLvl) return 0;
+  const def = TRAIN_UPGRADES[id];
+  const raw =
+    def.baseCost * Math.pow(def.costGrowth, currentLevel) + currentLevel * 70;
+  return Math.round(raw / 5) * 5;
+}
+
+export function getFreightBonusCars(freightBoosterLevel: number): number {
+  return (
+    (freightBoosterLevel >= 5 ? 1 : 0) +
+    (freightBoosterLevel >= 12 ? 1 : 0) +
+    (freightBoosterLevel >= 20 ? 1 : 0)
+  );
+}
+
 export const WAVE_COOLDOWN_SECONDS = 60;
-export const DAY_DURATION_SECONDS = 90;
+export const DAY_DURATION_SECONDS = 120;
 export const PIXELS_PER_METER = 16;
 // Expanded 14,400 m continuous loop — twice the open grassy countryside between towns & stops!
 export const LOOP_CIRCUMFERENCE_METERS = 14400;
@@ -984,33 +1141,65 @@ export function calculateCargoPayout(
 export function getWeaponStats(
   id: WeaponId,
   level: number,
-  ordnanceAboard = false
+  ordnanceAboard = false,
+  forgedBarrels = 0,
+  overclockCores = 0
 ) {
   const def = WEAPONS[id];
   const lvlIndex = Math.max(0, level - 1);
-  const dmgBoost = ordnanceAboard ? 1.15 : 1;
-  const reloadScale = ordnanceAboard ? 0.75 : 1;
+  // Exponential late-game kick above Lv 10 so Lv 25 guns truly feel monstrous!
+  const tierBonus = 1 + Math.max(0, lvlIndex - 8) * 0.045;
+  const dmgBoost = (ordnanceAboard ? 1.15 : 1) * (1 + forgedBarrels * 0.12);
+  const rateScale = 1 / (1 + overclockCores * 0.18);
+  const reloadScale = (ordnanceAboard ? 0.75 : 1) * Math.max(0.55, 1 - overclockCores * 0.08);
+
+  const extraPellets =
+    id === 'shotgun'
+      ? Math.min(10, Math.floor(lvlIndex / 2))
+      : id === 'launcher'
+        ? Math.floor(lvlIndex / 8) // Lv 9 = twin shells, Lv 17 = triple, Lv 25 = quad!
+        : id === 'pistol' && level >= 15
+          ? 1 // Dual-shot heavy sidearm at Lv 15+
+          : 0;
+
+  const extraPierce =
+    id === 'rifle'
+      ? Math.floor(lvlIndex / 2)
+      : id === 'pistol'
+        ? Math.floor(lvlIndex / 6)
+        : id === 'smg'
+          ? Math.floor(lvlIndex / 8)
+          : id === 'shotgun' && level >= 12
+            ? 1
+            : 0;
+
   return {
     damage: Math.round(
-      (def.baseDamage + def.damagePerLevel * lvlIndex) * dmgBoost
+      (def.baseDamage + def.damagePerLevel * lvlIndex) * tierBonus * dmgBoost
     ),
     fireIntervalMs: Math.max(
-      55,
-      def.fireIntervalMs - def.fireIntervalStepMs * lvlIndex
+      Math.round(def.minFireIntervalMs * 0.7),
+      Math.round(
+        Math.max(def.minFireIntervalMs, def.fireIntervalMs - def.fireIntervalStepMs * lvlIndex) *
+          rateScale
+      )
     ),
     magSize: def.magSize + def.magPerLevel * lvlIndex,
     reloadMs: Math.max(
-      420,
-      Math.round((def.reloadMs - lvlIndex * 85) * reloadScale)
+      260,
+      Math.round(Math.max(420, def.reloadMs - lvlIndex * 28) * reloadScale)
     ),
-    pellets: def.pellets + (id === 'shotgun' && level >= 3 ? level - 2 : 0),
-    pierce: def.pierce + (id === 'rifle' && level >= 3 ? level - 2 : 0),
+    pellets: def.pellets + extraPellets,
+    pierce: def.pierce + extraPierce,
     explosiveRadius:
-      def.explosiveRadius > 0 ? def.explosiveRadius + lvlIndex * 18 : 0,
-    spreadRad: def.spreadRad,
-    projectileSpeed: def.projectileSpeed,
-    knockback: def.knockback + lvlIndex * 20,
-    color: def.color,
+      def.explosiveRadius > 0
+        ? Math.min(265, def.explosiveRadius + lvlIndex * 7)
+        : 0,
+    spreadRad:
+      id === 'launcher' && extraPellets > 0 ? 0.14 : def.spreadRad,
+    projectileSpeed: def.projectileSpeed + lvlIndex * 14,
+    knockback: def.knockback + lvlIndex * 12,
+    color: level >= 20 ? '#FF8D47' : level >= 12 ? '#A6ECFF' : def.color,
   };
 }
 
@@ -1026,9 +1215,17 @@ export function getMaxTrainUpgradeLevel(
 
 export function getMaxHullHp(
   boilerArmorLevel: number,
-  locomotiveId: LocomotiveId = 'e2'
+  locomotiveId: LocomotiveId = 'e2',
+  armorPlates = 0,
+  overclockCores = 0
 ): number {
-  return 140 + LOCOMOTIVES[locomotiveId].bonusHullHp + boilerArmorLevel * 65;
+  return (
+    140 +
+    LOCOMOTIVES[locomotiveId].bonusHullHp +
+    boilerArmorLevel * 75 +
+    armorPlates * 120 +
+    overclockCores * 250
+  );
 }
 
 export function getLocomotiveMaxSpeedKmh(
@@ -1037,9 +1234,9 @@ export function getLocomotiveMaxSpeedKmh(
 ): number {
   const loco = LOCOMOTIVES[locomotiveId];
   if (loco.maxSpeedKmhOverride !== null) {
-    return loco.maxSpeedKmhOverride;
+    return loco.maxSpeedKmhOverride + Math.min(110, steamBoilerLevel * 5);
   }
-  return 78 + steamBoilerLevel * 18;
+  return 78 + steamBoilerLevel * 10;
 }
 
 export function getLocomotiveMaxForwardPxPerSec(
@@ -1047,7 +1244,7 @@ export function getLocomotiveMaxForwardPxPerSec(
   steamBoilerLevel: number
 ): number {
   if (LOCOMOTIVES[locomotiveId].maxSpeedKmhOverride !== null) {
-    return 760 + steamBoilerLevel * 24;
+    return Math.min(1120, 760 + steamBoilerLevel * 14);
   }
-  return 330 + steamBoilerLevel * 72;
+  return Math.min(980, 330 + steamBoilerLevel * 26);
 }

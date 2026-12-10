@@ -2,6 +2,10 @@ import type {
   ExploreNpc,
   ExploreObstacle,
   ExplorePaperItem,
+  ForestLayout,
+  ForestResourceNode,
+  FoundryPadSpot,
+  HopeTownFoundryLayout,
   RaidLayout,
   TownLayout,
 } from './exploration';
@@ -13,10 +17,30 @@ import type {
   RenderProjectile,
   RenderZombie,
 } from './renderer';
-import type { WeaponId } from './types';
+import { evaluateDayCycle } from './lighting';
+import type {
+  ExploreToolMode,
+  FoundryUnitState,
+  NpcId,
+  WeaponId,
+} from './types';
+
+export interface RenderCrewAlly {
+  id: NpcId;
+  name: string;
+  role: string;
+  x: number;
+  y: number;
+  angle: number;
+  walkPhase: number;
+  muzzleFlash: number;
+  coatColor: string;
+  hatColor: string;
+  healPulseTimer: number;
+}
 
 export interface ExploreRenderState {
-  mode: 'TOWN_EXPLORE' | 'RAID_EXPLORE';
+  mode: 'TOWN_EXPLORE' | 'RAID_EXPLORE' | 'FOREST_EXPLORE' | 'HOPETOWN_FOUNDRY';
   width: number;
   height: number;
   zoom: number;
@@ -25,8 +49,14 @@ export interface ExploreRenderState {
   shakeX: number;
   shakeY: number;
   time: number;
+  dayProgress: number;
+  lightsOn: boolean;
   townLayout: TownLayout | null;
   raidLayout: RaidLayout | null;
+  forestLayout: ForestLayout | null;
+  foundryLayout: HopeTownFoundryLayout | null;
+  foundries: FoundryUnitState[];
+  axeFound: boolean;
   paperCollected: boolean;
   player: {
     x: number;
@@ -34,6 +64,10 @@ export interface ExploreRenderState {
     angle: number;
     walkPhase: number;
     weapon: WeaponId;
+    toolMode: ExploreToolMode;
+    axeLevel: number;
+    pickaxeLevel: number;
+    toolSwing: number;
     recoil: number;
     muzzleFlash: number;
     hitFlash: number;
@@ -48,6 +82,7 @@ export interface ExploreRenderState {
     walkPhase: number;
     muzzleFlash: number;
   };
+  crewAllies: RenderCrewAlly[];
   medkits: Array<{ id: number; x: number; y: number; bob: number }>;
   zombies: RenderZombie[];
   projectiles: RenderProjectile[];
@@ -91,8 +126,13 @@ export function renderExplorationScene(
   const { width, height, zoom } = state;
 
   ctx.save();
-  // Bright sunlit meadow backdrop outside arena edges
-  ctx.fillStyle = state.townLayout?.grassColor ?? '#5D9249';
+  // Backdrop fill outside arena bounds
+  ctx.fillStyle =
+    state.mode === 'FOREST_EXPLORE'
+      ? '#3F7137'
+      : state.mode === 'HOPETOWN_FOUNDRY'
+        ? '#587846'
+        : state.townLayout?.grassColor ?? '#5D9249';
   ctx.fillRect(0, 0, width, height);
 
   ctx.translate(width * 0.5 + state.shakeX, height * 0.5 + state.shakeY);
@@ -118,17 +158,41 @@ export function renderExplorationScene(
     if (state.krag.active) {
       drawKragBot(ctx, state.krag, state.time);
     }
+  } else if (state.mode === 'FOREST_EXPLORE' && state.forestLayout) {
+    drawForestEnvironment(ctx, state.forestLayout, state.time);
+    drawDecals(ctx, state.decals);
+    drawObstacles(ctx, state.forestLayout.obstacles, state.time);
+    drawAxeStump(ctx, state.forestLayout.axeStump, state.axeFound, state.time);
+    drawForestResourceNodes(ctx, state.forestLayout.nodes, state.time);
+    drawMedkits(ctx, state.medkits, state.time);
+    drawCoins(ctx, state.coins, state.time);
+    drawZombies(ctx, state.zombies);
+    for (const ally of state.crewAllies) {
+      drawCrewAlly(ctx, ally, state.time);
+    }
+  } else if (state.mode === 'HOPETOWN_FOUNDRY' && state.foundryLayout) {
+    drawHopeTownFoundryEnvironment(ctx, state.foundryLayout, state.time);
+    drawObstacles(ctx, state.foundryLayout.obstacles, state.time);
+    drawFoundryPads(ctx, state.foundryLayout.pads, state.foundries, state.time);
+    drawFoundryAnvil(ctx, state.foundryLayout.anvilSpot, state.time);
+    for (const npc of state.foundryLayout.npcs) {
+      drawTownNpc(ctx, npc, state.player.x, state.player.y, state.time);
+    }
   }
 
   // Draw the player character on foot
-  drawPlayerOnFoot(ctx, state.player, state.mode === 'RAID_EXPLORE');
+  drawPlayerOnFoot(
+    ctx,
+    state.player,
+    state.mode === 'RAID_EXPLORE' || state.mode === 'FOREST_EXPLORE'
+  );
 
   // Projectiles, particles & floating callouts
   drawProjectiles(ctx, state.projectiles);
   drawParticles(ctx, state.particles);
   drawFloatingTexts(ctx, state.floatingTexts);
 
-  // Floating context prompt above the player when near an NPC, paper scrap, or train gate
+  // Floating context prompt above the player when near an NPC, paper scrap, foundry, resource, or gate
   if (state.nearbyPrompt) {
     ctx.font = '700 13px "Plus Jakarta Sans", sans-serif';
     const tw = ctx.measureText(state.nearbyPrompt).width;
@@ -149,8 +213,15 @@ export function renderExplorationScene(
 
   ctx.restore();
 
-  // Crosshair during Warehouse Raid combat
-  if (state.showReticle && state.mode === 'RAID_EXPLORE') {
+  // Dynamic Day-Night atmospheric lighting: town streetlamps, forest lamps,
+  // molten HopeTown foundries, raid flashlight, and golden-hour glaze
+  drawExploreAtmosphereAndLights(ctx, state);
+
+  // Crosshair during combat / forest expeditions
+  if (
+    state.showReticle &&
+    (state.mode === 'RAID_EXPLORE' || state.mode === 'FOREST_EXPLORE')
+  ) {
     drawRaidCrosshair(
       ctx,
       state.mouseScreenX,
@@ -663,7 +734,7 @@ function drawTownNpc(
 function drawPlayerOnFoot(
   ctx: CanvasRenderingContext2D,
   player: ExploreRenderState['player'],
-  showWeapon: boolean
+  showCombatGear: boolean
 ) {
   ctx.save();
   ctx.translate(player.x, player.y);
@@ -693,18 +764,74 @@ function drawPlayerOnFoot(
   ctx.lineWidth = 1.8;
   ctx.stroke();
 
-  if (showWeapon) {
-    const kick = player.recoil * 5;
-    ctx.fillStyle = '#31353A';
-    ctx.fillRect(6 - kick, -3, 19, 6);
-    ctx.fillStyle = '#9EA5AC';
-    ctx.fillRect(14 - kick, -1.8, 12, 3.6);
-
-    if (player.muzzleFlash > 0) {
-      ctx.fillStyle = '#FFE180';
+  if (showCombatGear) {
+    if (player.toolMode === 'axe' && player.axeLevel > 0) {
+      const swing = Math.sin(player.toolSwing * Math.PI) * 1.15;
+      ctx.save();
+      ctx.rotate(-0.45 + swing);
+      // Hardwood handle
+      ctx.fillStyle = '#7A5230';
+      ctx.fillRect(6, -2, 22, 4);
+      // Tiered axe head color
+      const bladeColor =
+        player.axeLevel >= 5
+          ? '#F5BE49'
+          : player.axeLevel === 4
+            ? '#8CE0F5'
+            : player.axeLevel === 3
+              ? '#CBD4DC'
+              : player.axeLevel === 2
+                ? '#9E9A90'
+                : '#B5BAC0';
+      ctx.fillStyle = bladeColor;
       ctx.beginPath();
-      ctx.ellipse(30 - kick, 0, 9, 4.5, 0, 0, Math.PI * 2);
+      ctx.moveTo(21, -2);
+      ctx.lineTo(30, -10);
+      ctx.quadraticCurveTo(34, 0, 30, 10);
+      ctx.lineTo(21, 2);
+      ctx.closePath();
       ctx.fill();
+      ctx.strokeStyle = '#25282B';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.restore();
+    } else if (player.toolMode === 'pickaxe' && player.pickaxeLevel > 0) {
+      const swing = Math.sin(player.toolSwing * Math.PI) * 1.15;
+      ctx.save();
+      ctx.rotate(-0.45 + swing);
+      ctx.fillStyle = '#7A5230';
+      ctx.fillRect(6, -2, 22, 4);
+      const pickColor =
+        player.pickaxeLevel >= 5
+          ? '#F5BE49'
+          : player.pickaxeLevel === 4
+            ? '#8CE0F5'
+            : player.pickaxeLevel === 3
+              ? '#CBD4DC'
+              : player.pickaxeLevel === 2
+                ? '#9E9A90'
+                : '#A37748';
+      ctx.strokeStyle = pickColor;
+      ctx.lineWidth = 4.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(25, -13);
+      ctx.quadraticCurveTo(30, 0, 25, 13);
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      const kick = player.recoil * 5;
+      ctx.fillStyle = '#31353A';
+      ctx.fillRect(6 - kick, -3, 19, 6);
+      ctx.fillStyle = '#9EA5AC';
+      ctx.fillRect(14 - kick, -1.8, 12, 3.6);
+
+      if (player.muzzleFlash > 0) {
+        ctx.fillStyle = '#FFE180';
+        ctx.beginPath();
+        ctx.ellipse(30 - kick, 0, 9, 4.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
   }
 
@@ -715,6 +842,611 @@ function drawPlayerOnFoot(
   ctx.fill();
   ctx.fillStyle = '#E89020';
   ctx.fillRect(4.2, -4.5, 2.5, 9);
+
+  ctx.restore();
+}
+
+function drawForestEnvironment(
+  ctx: CanvasRenderingContext2D,
+  forest: ForestLayout,
+  time: number
+) {
+  // Lush forest floor base
+  ctx.fillStyle = '#4B7F3F';
+  ctx.fillRect(0, 0, forest.width, forest.height);
+
+  // Soft sunlit dappled glades across woodland
+  ctx.fillStyle = '#62994D';
+  ctx.globalAlpha = 0.35;
+  for (let gx = 120; gx < forest.width; gx += 220) {
+    for (let gy = 300; gy < forest.height - 140; gy += 195) {
+      ctx.beginPath();
+      ctx.ellipse(gx, gy, 88, 56, (gx + gy) * 0.01, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.globalAlpha = 1;
+
+  // Northern Rocky Mineral Quarry Ridge (Stone, Iron Ore, Gold Veins)
+  ctx.fillStyle = '#736E64';
+  roundRect(ctx, 84, 70, forest.width - 168, 255, 22);
+  ctx.fill();
+  ctx.strokeStyle = '#524E47';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+
+  // Quarry ridge subtle gravel texture
+  ctx.fillStyle = 'rgba(180, 174, 158, 0.28)';
+  for (let qx = 130; qx < forest.width - 130; qx += 120) {
+    ctx.beginPath();
+    ctx.ellipse(qx, 190 + ((qx % 3) - 1) * 32, 48, 22, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.font = '700 12px "JetBrains Mono", monospace';
+  ctx.fillStyle = 'rgba(242, 237, 228, 0.72)';
+  ctx.textAlign = 'center';
+  ctx.fillText('NORTHERN MINERAL QUARRY — STONE · IRON ORE · GOLD VEINS', forest.width * 0.5, 96);
+
+  // Dirt logging trail connecting railway trailhead to central clearing & quarry
+  ctx.fillStyle = '#A89370';
+  roundRect(ctx, forest.width * 0.5 - 46, 315, 92, forest.height - 415, 16);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(forest.axeStump.x, forest.axeStump.y, 118, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Perimeter timber posts & dense boundary line
+  ctx.strokeStyle = '#305428';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(44, 44, forest.width - 88, forest.height - 130);
+
+  // Southern Railway Siding Trailhead
+  ctx.fillStyle = '#878073';
+  ctx.fillRect(0, forest.height - 96, forest.width, 96);
+  ctx.fillStyle = '#524030';
+  for (let tx = 20; tx < forest.width; tx += 30) {
+    ctx.fillRect(tx, forest.height - 62, 10, 52);
+  }
+  ctx.fillStyle = '#BCC3C9';
+  ctx.fillRect(0, forest.height - 52, forest.width, 4);
+  ctx.fillRect(0, forest.height - 20, forest.width, 4);
+
+  // Return-to-train extraction gate
+  const ex = forest.exitRect;
+  const pulse = 0.55 + Math.sin(time * 4) * 0.25;
+  ctx.fillStyle = `rgba(232, 144, 32, ${0.18 + pulse * 0.14})`;
+  roundRect(ctx, ex.x, ex.y, ex.w, ex.h, 8);
+  ctx.fill();
+  ctx.strokeStyle = '#E89020';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.font = '700 13px "Plus Jakarta Sans", sans-serif';
+  ctx.fillStyle = '#FFF6DE';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('RETURN TO TRAIN (Walk Here / E)', ex.x + ex.w * 0.5, ex.y + ex.h * 0.5);
+}
+
+function drawAxeStump(
+  ctx: CanvasRenderingContext2D,
+  stump: { x: number; y: number },
+  axeFound: boolean,
+  time: number
+) {
+  ctx.save();
+  ctx.translate(stump.x, stump.y);
+
+  // Golden beacon ring when axe has not yet been claimed
+  if (!axeFound) {
+    const glowR = 46 + Math.sin(time * 4.5) * 6;
+    const grad = ctx.createRadialGradient(0, 0, 8, 0, 0, glowR);
+    grad.addColorStop(0, 'rgba(255, 224, 120, 0.72)');
+    grad.addColorStop(1, 'rgba(255, 195, 70, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, glowR, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Mossy old cedar stump
+  ctx.fillStyle = 'rgba(18, 28, 12, 0.36)';
+  ctx.beginPath();
+  ctx.arc(4, 6, 26, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#6B4B2E';
+  ctx.beginPath();
+  ctx.arc(0, 0, 24, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#C7A274';
+  ctx.beginPath();
+  ctx.arc(0, 0, 18, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#8F6A42';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(0, 0, 11, 0, Math.PI * 2);
+  ctx.stroke();
+
+  if (!axeFound) {
+    // Gleaming Woodsman's Axe embedded in stump
+    ctx.save();
+    ctx.rotate(-0.45 + Math.sin(time * 3) * 0.05);
+    ctx.fillStyle = '#7C512D';
+    ctx.fillRect(-3, -24, 6, 30);
+    ctx.fillStyle = '#DCE4EC';
+    ctx.beginPath();
+    ctx.moveTo(0, -10);
+    ctx.lineTo(15, -18);
+    ctx.quadraticCurveTo(19, -8, 15, 2);
+    ctx.lineTo(0, -2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#2B3036';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.font = '700 11px "JetBrains Mono", monospace';
+    const label = "WOODSMAN'S AXE · PRESS E";
+    const tw = ctx.measureText(label).width;
+    ctx.fillStyle = 'rgba(20, 18, 16, 0.88)';
+    roundRect(ctx, -tw * 0.5 - 8, -46, tw + 16, 19, 4);
+    ctx.fill();
+    ctx.fillStyle = '#FFE48F';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, 0, -36.5);
+  }
+
+  ctx.restore();
+}
+
+function drawForestResourceNodes(
+  ctx: CanvasRenderingContext2D,
+  nodes: ForestResourceNode[],
+  time: number
+) {
+  for (const n of nodes) {
+    ctx.save();
+    const shakeX = n.hitFlash > 0 ? Math.sin(time * 55) * 3.5 * n.hitFlash : 0;
+    ctx.translate(n.x + shakeX, n.y);
+
+    if (n.depleted) {
+      // Stump or crushed rubble while regrowing
+      if (n.kind === 'pine' || n.kind === 'oak') {
+        ctx.fillStyle = '#6B4C2F';
+        ctx.beginPath();
+        ctx.arc(0, 0, 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#B89468';
+        ctx.beginPath();
+        ctx.arc(0, 0, 8, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = 'rgba(72, 68, 62, 0.55)';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 13, 9, 0.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      continue;
+    }
+
+    if (n.kind === 'pine' || n.kind === 'oak') {
+      const r = n.radius;
+      ctx.fillStyle = 'rgba(18, 34, 14, 0.3)';
+      ctx.beginPath();
+      ctx.arc(6, 7, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      const outer = n.hitFlash > 0 ? '#7CC468' : n.kind === 'pine' ? '#265E30' : '#357435';
+      const mid = n.hitFlash > 0 ? '#98DB82' : n.kind === 'pine' ? '#388240' : '#4E9946';
+      const inner = n.hitFlash > 0 ? '#C8F2B8' : n.kind === 'pine' ? '#58A856' : '#73BA58';
+
+      ctx.fillStyle = outer;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = mid;
+      ctx.beginPath();
+      ctx.arc(-4, -4, r * 0.72, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = inner;
+      ctx.beginPath();
+      ctx.arc(-7, -7, r * 0.42, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Mineable Rock / Iron Ore / Gold Ore Vein
+      const r = n.radius;
+      ctx.fillStyle = 'rgba(18, 22, 16, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(5, 6, r * 1.05, r * 0.85, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = n.hitFlash > 0 ? '#C9C4BA' : n.kind === 'stone' ? '#85827A' : '#636468';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r, r * 0.82, 0.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#3B3D40';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = n.kind === 'stone' ? '#A6A298' : '#7A7C82';
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.18, -r * 0.16, r * 0.58, r * 0.45, -0.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (n.kind === 'iron_vein' || n.kind === 'gold_vein') {
+        const oreColor = n.kind === 'gold_vein' ? '#F5C445' : '#D9864E';
+        const glintColor = n.kind === 'gold_vein' ? '#FFF2A8' : '#F2B888';
+        const specks = [
+          [-9, -5],
+          [7, -6],
+          [-4, 7],
+          [9, 5],
+          [1, -1],
+        ];
+        for (const [sx, sy] of specks) {
+          ctx.fillStyle = oreColor;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 4.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = glintColor;
+          ctx.fillRect(sx - 1.5, sy - 1.5, 2, 2);
+        }
+      }
+
+      // Small mineral label tag for clarity
+      if (n.kind !== 'stone') {
+        ctx.font = '700 9px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = n.kind === 'gold_vein' ? '#FFE484' : '#F2B382';
+        ctx.fillText(n.kind === 'gold_vein' ? 'GOLD ORE' : 'IRON ORE', 0, r + 12);
+      }
+    }
+
+    // Harvest HP bar when damaged
+    if (n.hp < n.maxHp) {
+      const bw = 42;
+      const ratio = Math.max(0, n.hp / n.maxHp);
+      ctx.fillStyle = 'rgba(14, 12, 10, 0.82)';
+      ctx.fillRect(-bw * 0.5, -n.radius - 13, bw, 5);
+      ctx.fillStyle =
+        n.kind === 'gold_vein'
+          ? '#F5C445'
+          : n.kind === 'iron_vein'
+            ? '#E0884E'
+            : n.kind === 'stone'
+              ? '#C9C4B8'
+              : '#7CE07C';
+      ctx.fillRect(-bw * 0.5 + 1, -n.radius - 12, (bw - 2) * ratio, 3);
+    }
+
+    ctx.restore();
+  }
+}
+
+function drawCrewAlly(
+  ctx: CanvasRenderingContext2D,
+  ally: RenderCrewAlly,
+  time: number
+) {
+  ctx.save();
+  ctx.translate(ally.x, ally.y);
+
+  // Subtle golden invincible-ally ring
+  ctx.strokeStyle = 'rgba(245, 190, 73, 0.72)';
+  ctx.lineWidth = 1.9;
+  ctx.beginPath();
+  ctx.arc(0, 0, 20 + Math.sin(time * 5 + ally.x * 0.02) * 2, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Medic healing pulse wave when Dr. Lind heals player
+  if (ally.healPulseTimer > 0) {
+    const p = 1 - ally.healPulseTimer / 0.8;
+    ctx.strokeStyle = `rgba(107, 230, 148, ${(1 - p) * 0.85})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, 22 + p * 95, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Shadow
+  ctx.fillStyle = 'rgba(14, 20, 14, 0.38)';
+  ctx.beginPath();
+  ctx.ellipse(2, 5, 13, 10, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.save();
+  ctx.rotate(ally.angle);
+  const step = Math.sin(ally.walkPhase) * 3;
+  ctx.fillStyle = '#2A1D17';
+  ctx.beginPath();
+  ctx.arc(step, -7.5, 4.4, 0, Math.PI * 2);
+  ctx.arc(-step, 7.5, 4.4, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Ally coat shoulders
+  ctx.fillStyle = ally.coatColor;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 11, 14, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#201B18';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  // Rifle / carbine held forward
+  ctx.fillStyle = '#2D3135';
+  ctx.fillRect(6, -3, 19, 6);
+  ctx.fillStyle = '#8F979E';
+  ctx.fillRect(14, -1.7, 11, 3.4);
+
+  if (ally.muzzleFlash > 0) {
+    ctx.fillStyle = '#FFCE6B';
+    ctx.beginPath();
+    ctx.ellipse(29, 0, 9.5, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Hat / head
+  ctx.fillStyle = ally.hatColor;
+  ctx.beginPath();
+  ctx.arc(1, 0, 7.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Nameplate showing ally is invincible crew
+  ctx.font = '700 10px "JetBrains Mono", monospace';
+  const tag = `${ally.name.toUpperCase()} · INVINCIBLE`;
+  const tw = ctx.measureText(tag).width;
+  ctx.fillStyle = 'rgba(20, 18, 16, 0.86)';
+  roundRect(ctx, -tw * 0.5 - 6, -34, tw + 12, 16, 4);
+  ctx.fill();
+  ctx.fillStyle = ally.id === 'medic' ? '#82F0B0' : '#F5BE49';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(tag, 0, -26);
+
+  ctx.restore();
+}
+
+function drawHopeTownFoundryEnvironment(
+  ctx: CanvasRenderingContext2D,
+  layout: HopeTownFoundryLayout,
+  time: number
+) {
+  // Sunlit grass surrounding HopeTown's industrial back yard
+  ctx.fillStyle = '#5E8E4A';
+  ctx.fillRect(0, 0, layout.width, layout.height);
+
+  // Heavy compacted stone & brick foundry courtyard slab
+  ctx.fillStyle = '#5F5B54';
+  roundRect(ctx, 110, 90, layout.width - 220, layout.height - 230, 14);
+  ctx.fill();
+  ctx.strokeStyle = '#3B3732';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+
+  // Brick courtyard tile lines
+  ctx.strokeStyle = 'rgba(34, 30, 26, 0.24)';
+  ctx.lineWidth = 1.2;
+  for (let gx = 190; gx < layout.width - 120; gx += 120) {
+    ctx.beginPath();
+    ctx.moveTo(gx, 94);
+    ctx.lineTo(gx, layout.height - 144);
+    ctx.stroke();
+  }
+  for (let gy = 170; gy < layout.height - 144; gy += 120) {
+    ctx.beginPath();
+    ctx.moveTo(114, gy);
+    ctx.lineTo(layout.width - 114, gy);
+    ctx.stroke();
+  }
+
+  // Painted yellow foundry safety lanes leading to pads & anvil
+  ctx.strokeStyle = 'rgba(245, 190, 73, 0.35)';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([12, 10]);
+  ctx.strokeRect(175, 145, layout.width - 350, 560);
+  ctx.setLineDash([]);
+
+  ctx.font = '700 13px "JetBrains Mono", monospace';
+  ctx.fillStyle = '#F5E8C8';
+  ctx.textAlign = 'center';
+  ctx.fillText('HOPETOWN BACK FOUNDRY DISTRICT — ORE SMELTING & MOLDING YARD', layout.width * 0.5, 122);
+
+  // Southern Boarding Track back to locomotive
+  ctx.fillStyle = '#878073';
+  ctx.fillRect(0, layout.height - 96, layout.width, 96);
+  ctx.fillStyle = '#524030';
+  for (let tx = 20; tx < layout.width; tx += 30) {
+    ctx.fillRect(tx, layout.height - 62, 10, 52);
+  }
+  ctx.fillStyle = '#BCC3C9';
+  ctx.fillRect(0, layout.height - 52, layout.width, 4);
+  ctx.fillRect(0, layout.height - 20, layout.width, 4);
+
+  const ex = layout.exitRect;
+  const pulse = 0.55 + Math.sin(time * 4) * 0.25;
+  ctx.fillStyle = `rgba(232, 144, 32, ${0.18 + pulse * 0.14})`;
+  roundRect(ctx, ex.x, ex.y, ex.w, ex.h, 8);
+  ctx.fill();
+  ctx.strokeStyle = '#E89020';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.font = '700 13px "Plus Jakarta Sans", sans-serif';
+  ctx.fillStyle = '#FFF6DE';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('BOARD TRAIN (Walk Here / E)', ex.x + ex.w * 0.5, ex.y + ex.h * 0.5);
+}
+
+function drawFoundryPads(
+  ctx: CanvasRenderingContext2D,
+  pads: FoundryPadSpot[],
+  foundries: FoundryUnitState[],
+  time: number
+) {
+  for (const pad of pads) {
+    const unit = foundries[pad.padIndex];
+    const level = unit?.built ? unit.tier : 0;
+    const isSmelting = Boolean(unit?.activeRecipe && !unit.readyOutput);
+    const isReady = Boolean(unit?.readyOutput);
+
+    ctx.save();
+    ctx.translate(pad.x, pad.y);
+
+    // Concrete foundation pad
+    ctx.fillStyle = 'rgba(18, 16, 14, 0.4)';
+    roundRect(ctx, -78, -56, 160, 118, 8);
+    ctx.fill();
+    ctx.fillStyle = '#474542';
+    roundRect(ctx, -80, -60, 160, 120, 8);
+    ctx.fill();
+    ctx.strokeStyle = isReady ? '#6BE694' : isSmelting ? '#FF9C38' : '#7C776E';
+    ctx.lineWidth = isReady || isSmelting ? 2.6 : 1.8;
+    ctx.stroke();
+
+    if (level === 0) {
+      // Unbuilt blueprint markings
+      ctx.strokeStyle = 'rgba(245, 190, 73, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([7, 6]);
+      ctx.strokeRect(-58, -38, 116, 76);
+      ctx.setLineDash([]);
+
+      ctx.font = '700 11px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#E8D8B5';
+      ctx.textAlign = 'center';
+      ctx.fillText(pad.label.toUpperCase(), 0, -6);
+      ctx.fillStyle = '#F5BE49';
+      ctx.fillText('PRESS E TO BUILD', 0, 12);
+    } else {
+      // Built Stone / Blast / Dreadnought Smelting Foundry
+      const bodyColor = level >= 3 ? '#2B3038' : level === 2 ? '#4D3A34' : '#635B52';
+      const trimColor = level >= 3 ? '#F5BE49' : level === 2 ? '#D9863B' : '#948B7E';
+
+      ctx.fillStyle = bodyColor;
+      roundRect(ctx, -60, -40, 120, 80, 6);
+      ctx.fill();
+      ctx.strokeStyle = trimColor;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+
+      // Glowing molten crucible pit in center
+      const flicker = 0.72 + Math.sin(time * 11 + pad.padIndex * 2) * 0.22;
+      if (isSmelting || isReady) {
+        const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, 42);
+        glow.addColorStop(0, `rgba(255, 224, 120, ${0.85 * flicker})`);
+        glow.addColorStop(0.5, `rgba(255, 112, 32, ${0.55 * flicker})`);
+        glow.addColorStop(1, 'rgba(255, 80, 20, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(0, 0, 42, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = '#1B1917';
+      ctx.beginPath();
+      ctx.arc(0, 0, 22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = isSmelting || isReady ? '#FF9E2C' : '#4D3324';
+      ctx.beginPath();
+      ctx.arc(0, 0, 16, 0, Math.PI * 2);
+      ctx.fill();
+      if (isSmelting || isReady) {
+        ctx.fillStyle = '#FFF0A8';
+        ctx.beginPath();
+        ctx.arc(0, 0, 8 + Math.sin(time * 15) * 1.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Twin smokestacks on upper corners
+      for (const sx of [-42, 42]) {
+        ctx.fillStyle = '#232629';
+        ctx.beginPath();
+        ctx.arc(sx, -24, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = trimColor;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+
+      // Status / Progress bar
+      const tierLabel = `T${level} FOUNDRY`;
+      ctx.font = '700 10px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#FFF3D4';
+      ctx.fillText(tierLabel, 0, -47);
+
+      if (isReady) {
+        ctx.fillStyle = 'rgba(20, 38, 24, 0.9)';
+        roundRect(ctx, -56, 36, 112, 18, 4);
+        ctx.fill();
+        ctx.fillStyle = '#6BE694';
+        ctx.fillText('READY · PRESS E', 0, 48);
+      } else if (isSmelting && unit && unit.duration > 0) {
+        const pct = Math.max(
+          0,
+          Math.min(1, unit.progress / unit.duration)
+        );
+        ctx.fillStyle = 'rgba(18, 16, 14, 0.88)';
+        ctx.fillRect(-52, 42, 104, 8);
+        ctx.fillStyle = '#FF9C38';
+        ctx.fillRect(-51, 43, 102 * pct, 6);
+      } else {
+        ctx.fillStyle = '#CFC7B8';
+        ctx.fillText('IDLE · PRESS E', 0, 50);
+      }
+    }
+
+    ctx.restore();
+  }
+}
+
+function drawFoundryAnvil(
+  ctx: CanvasRenderingContext2D,
+  spot: { x: number; y: number },
+  time: number
+) {
+  ctx.save();
+  ctx.translate(spot.x, spot.y);
+
+  // Subtle brass casting circle
+  ctx.fillStyle = '#4B4843';
+  ctx.beginPath();
+  ctx.arc(0, 0, 48, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#D99426';
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
+
+  // Heavy cast-iron molding anvil & ingot mold trough
+  ctx.fillStyle = '#23262A';
+  roundRect(ctx, -26, -13, 52, 26, 4);
+  ctx.fill();
+  ctx.fillStyle = '#4A5058';
+  roundRect(ctx, -22, -9, 44, 18, 3);
+  ctx.fill();
+
+  // Glowing freshly poured ingot bar
+  const glow = 0.65 + Math.sin(time * 7) * 0.25;
+  ctx.fillStyle = `rgba(255, 178, 66, ${glow})`;
+  ctx.fillRect(-12, -4, 24, 8);
+
+  ctx.font = '700 11px "JetBrains Mono", monospace';
+  const label = 'MOLDING ANVIL & TOOL FORGE (E)';
+  const tw = ctx.measureText(label).width;
+  ctx.fillStyle = 'rgba(20, 18, 16, 0.88)';
+  roundRect(ctx, -tw * 0.5 - 8, -44, tw + 16, 19, 4);
+  ctx.fill();
+  ctx.fillStyle = '#FFE48F';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 0, -34.5);
 
   ctx.restore();
 }
@@ -1052,3 +1784,360 @@ function drawRaidCrosshair(
   }
   ctx.restore();
 }
+
+// =========================================================================
+// EXPLORATION DAY-NIGHT LIGHTING (Town Streetlamps & Raid Flashlight)
+// =========================================================================
+let exploreLightCanvas: HTMLCanvasElement | null = null;
+let exploreLightCtx: CanvasRenderingContext2D | null = null;
+
+function ensureExploreLightCanvas(width: number, height: number): CanvasRenderingContext2D | null {
+  if (typeof document === 'undefined') return null;
+  const w = Math.max(1, Math.ceil(width));
+  const h = Math.max(1, Math.ceil(height));
+  if (!exploreLightCanvas) {
+    exploreLightCanvas = document.createElement('canvas');
+    exploreLightCtx = exploreLightCanvas.getContext('2d');
+  }
+  if (exploreLightCanvas.width !== w || exploreLightCanvas.height !== h) {
+    exploreLightCanvas.width = w;
+    exploreLightCanvas.height = h;
+  }
+  return exploreLightCtx;
+}
+
+function punchExploreRadial(
+  lctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  innerR: number,
+  outerR: number,
+  strength: number
+) {
+  const s = Math.max(0, Math.min(1, strength));
+  if (s <= 0.01 || outerR <= 1) return;
+  const grad = lctx.createRadialGradient(x, y, innerR, x, y, outerR);
+  grad.addColorStop(0, `rgba(0, 0, 0, ${s.toFixed(3)})`);
+  grad.addColorStop(0.55, `rgba(0, 0, 0, ${(s * 0.55).toFixed(3)})`);
+  grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  lctx.fillStyle = grad;
+  lctx.beginPath();
+  lctx.arc(x, y, outerR, 0, Math.PI * 2);
+  lctx.fill();
+}
+
+function punchExploreCone(
+  lctx: CanvasRenderingContext2D,
+  ox: number,
+  oy: number,
+  angle: number,
+  length: number,
+  halfSpreadRad: number,
+  strength: number
+) {
+  const s = Math.max(0, Math.min(1, strength));
+  if (s <= 0.01 || length <= 4) return;
+  lctx.save();
+  lctx.translate(ox, oy);
+  lctx.rotate(angle);
+  const grad = lctx.createRadialGradient(0, 0, 4, 0, 0, length);
+  grad.addColorStop(0, `rgba(0, 0, 0, ${s.toFixed(3)})`);
+  grad.addColorStop(0.5, `rgba(0, 0, 0, ${(s * 0.72).toFixed(3)})`);
+  grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  lctx.fillStyle = grad;
+  lctx.beginPath();
+  lctx.moveTo(0, -8);
+  lctx.arc(0, 0, length, -halfSpreadRad, halfSpreadRad);
+  lctx.lineTo(0, 8);
+  lctx.closePath();
+  lctx.fill();
+  lctx.restore();
+}
+
+function drawExploreHalo(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  rgb: string,
+  alpha: number
+) {
+  if (alpha <= 0.005 || radius <= 1) return;
+  const grad = ctx.createRadialGradient(x, y, 0, x, y, radius);
+  grad.addColorStop(0, `rgba(${rgb}, ${alpha.toFixed(3)})`);
+  grad.addColorStop(0.45, `rgba(${rgb}, ${(alpha * 0.38).toFixed(3)})`);
+  grad.addColorStop(1, `rgba(${rgb}, 0)`);
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawExploreAtmosphereAndLights(
+  ctx: CanvasRenderingContext2D,
+  state: ExploreRenderState
+) {
+  const { width, height, zoom, time, player, krag } = state;
+  const cycle = evaluateDayCycle(state.dayProgress);
+  const isRaid = state.mode === 'RAID_EXPLORE';
+  // Indoor warehouse stays slightly moodier than open daytime meadows, and darkens naturally at night
+  const effectiveDarkness = isRaid
+    ? Math.min(0.76, cycle.darkness * 0.85 + 0.14)
+    : cycle.darkness * 0.92;
+  const lanternActive = cycle.nightFactor > 0.12 || state.lightsOn;
+  const flicker = 0.95 + Math.sin(time * 12.3) * 0.03 + Math.sin(time * 23.7) * 0.02;
+
+  if (effectiveDarkness > 0.015) {
+    const lctx = ensureExploreLightCanvas(width, height);
+    if (lctx && exploreLightCanvas) {
+      lctx.save();
+      lctx.globalCompositeOperation = 'source-over';
+      lctx.clearRect(0, 0, exploreLightCanvas.width, exploreLightCanvas.height);
+
+      const [ar, ag, ab] = cycle.ambientRgb;
+      const fillR = isRaid && cycle.nightFactor < 0.3 ? 28 : ar;
+      const fillG = isRaid && cycle.nightFactor < 0.3 ? 32 : ag;
+      const fillB = isRaid && cycle.nightFactor < 0.3 ? 40 : ab;
+      lctx.fillStyle = `rgba(${fillR}, ${fillG}, ${fillB}, ${effectiveDarkness.toFixed(3)})`;
+      lctx.fillRect(0, 0, exploreLightCanvas.width, exploreLightCanvas.height);
+
+      lctx.translate(width * 0.5 + state.shakeX, height * 0.5 + state.shakeY);
+      lctx.scale(zoom, zoom);
+      lctx.translate(-state.cameraX, -state.cameraY);
+      lctx.globalCompositeOperation = 'destination-out';
+
+      if (state.mode === 'TOWN_EXPLORE' && state.townLayout) {
+        const town = state.townLayout;
+        // Player personal brass railway lantern
+        punchExploreRadial(lctx, player.x, player.y, 18, lanternActive ? 250 : 155, 0.92 * flicker);
+        // Station boarding gate lamp
+        punchExploreRadial(
+          lctx,
+          town.exitRect.x + town.exitRect.w * 0.5,
+          town.exitRect.y + town.exitRect.h * 0.5,
+          20,
+          240,
+          0.9
+        );
+        // Glowing warm plaza fountain, doorway lamps on buildings, & market stall lamps
+        for (const ob of town.obstacles) {
+          if (ob.kind === 'fountain') {
+            punchExploreRadial(lctx, ob.x + ob.w * 0.5, ob.y + ob.h * 0.5, 20, 260, 0.88);
+          } else if (
+            ob.kind === 'house' ||
+            ob.kind === 'shop' ||
+            ob.kind === 'hall' ||
+            ob.kind === 'mill' ||
+            ob.kind === 'greenhouse'
+          ) {
+            punchExploreRadial(lctx, ob.x + ob.w * 0.5, ob.y + ob.h + 14, 12, 185, 0.78);
+          } else if (ob.kind === 'stall') {
+            punchExploreRadial(lctx, ob.x + ob.w * 0.5, ob.y + ob.h + 12, 10, 135, 0.75);
+          }
+        }
+        // NPC handheld lanterns
+        for (const npc of town.npcs) {
+          punchExploreRadial(lctx, npc.x, npc.y, 10, 125, 0.72);
+        }
+        // Torn paper scrap unmistakable golden beacon at night
+        if (!state.paperCollected) {
+          punchExploreRadial(lctx, town.paperItem.x, town.paperItem.y, 8, 130, 0.88);
+        }
+      } else if (isRaid && state.raidLayout) {
+        const raid = state.raidLayout;
+        // Player close aura + aimed tactical flashlight cone
+        punchExploreRadial(lctx, player.x, player.y, 16, 175, 0.9);
+        if (lanternActive || cycle.nightFactor > 0.08) {
+          punchExploreCone(lctx, player.x, player.y, player.angle, 390, 0.34, 0.94 * flicker);
+        }
+        // Muzzle flash punches bright burst
+        if (player.muzzleFlash > 0.05) {
+          punchExploreRadial(lctx, player.x, player.y, 24, 240, 0.95);
+        }
+        // Invincible Krag AI bot lantern + scattergun muzzle glow
+        if (krag.active) {
+          punchExploreRadial(lctx, krag.x, krag.y, 18, 220, 0.9);
+          if (krag.muzzleFlash > 0.05) {
+            punchExploreRadial(lctx, krag.x, krag.y, 24, 230, 0.95);
+          }
+        }
+        // Overhead warehouse work-lamps distributed cleanly through the compound
+        const cols = [0.22, 0.5, 0.78];
+        const rows = [0.25, 0.55, 0.82];
+        for (const cx of cols) {
+          for (const cy of rows) {
+            punchExploreRadial(
+              lctx,
+              raid.width * cx,
+              raid.height * cy,
+              22,
+              210,
+              0.68
+            );
+          }
+        }
+        // Projectiles & explosions illuminate dark corners
+        for (const p of state.projectiles) {
+          punchExploreRadial(lctx, p.x, p.y, 2, p.isExplosive ? 95 : 44, 0.55);
+        }
+      } else if (state.mode === 'FOREST_EXPLORE' && state.forestLayout) {
+        const forest = state.forestLayout;
+        punchExploreRadial(lctx, player.x, player.y, 18, lanternActive ? 225 : 165, 0.92);
+        if (lanternActive || cycle.nightFactor > 0.08) {
+          punchExploreCone(lctx, player.x, player.y, player.angle, 380, 0.34, 0.92 * flicker);
+        }
+        if (player.muzzleFlash > 0.05) {
+          punchExploreRadial(lctx, player.x, player.y, 24, 240, 0.95);
+        }
+        for (const ally of state.crewAllies) {
+          punchExploreRadial(lctx, ally.x, ally.y, 16, 195, 0.88);
+          if (ally.muzzleFlash > 0.05) {
+            punchExploreRadial(lctx, ally.x, ally.y, 20, 220, 0.95);
+          }
+        }
+        if (!state.axeFound) {
+          punchExploreRadial(lctx, forest.axeStump.x, forest.axeStump.y, 18, 175, 0.9);
+        }
+        punchExploreRadial(
+          lctx,
+          forest.exitRect.x + forest.exitRect.w * 0.5,
+          forest.exitRect.y + forest.exitRect.h * 0.5,
+          20,
+          230,
+          0.9
+        );
+      } else if (state.mode === 'HOPETOWN_FOUNDRY' && state.foundryLayout) {
+        const fy = state.foundryLayout;
+        punchExploreRadial(lctx, player.x, player.y, 18, 240, 0.92 * flicker);
+        punchExploreRadial(lctx, fy.anvilSpot.x, fy.anvilSpot.y, 22, 240, 0.92);
+        punchExploreRadial(
+          lctx,
+          fy.exitRect.x + fy.exitRect.w * 0.5,
+          fy.exitRect.y + fy.exitRect.h * 0.5,
+          20,
+          230,
+          0.9
+        );
+        for (const pad of fy.pads) {
+          const unit = state.foundries[pad.padIndex];
+          const built = Boolean(unit?.built && unit.tier > 0);
+          punchExploreRadial(
+            lctx,
+            pad.x,
+            pad.y,
+            24,
+            built ? 290 : 140,
+            built ? 0.95 * flicker : 0.72
+          );
+        }
+        for (const npc of fy.npcs) {
+          punchExploreRadial(lctx, npc.x, npc.y, 10, 140, 0.8);
+        }
+      }
+
+      lctx.restore();
+      ctx.drawImage(exploreLightCanvas, 0, 0, width, height);
+    }
+  }
+
+  // Additive warm lamp glows, molten foundry radiance & flashlight cone in world space
+  if (cycle.nightFactor > 0.1 || isRaid || state.mode === 'HOPETOWN_FOUNDRY') {
+    ctx.save();
+    ctx.translate(width * 0.5 + state.shakeX, height * 0.5 + state.shakeY);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-state.cameraX, -state.cameraY);
+    ctx.globalCompositeOperation = 'lighter';
+
+    if (state.mode === 'TOWN_EXPLORE' && state.townLayout && cycle.nightFactor > 0.1) {
+      const town = state.townLayout;
+      const gAlpha = cycle.nightFactor * 0.24;
+      drawExploreHalo(ctx, player.x, player.y, 95, '255, 214, 134', gAlpha * 0.9);
+      drawExploreHalo(
+        ctx,
+        town.exitRect.x + town.exitRect.w * 0.5,
+        town.exitRect.y + town.exitRect.h * 0.5,
+        115,
+        '255, 206, 118',
+        gAlpha
+      );
+      for (const ob of town.obstacles) {
+        if (ob.kind === 'fountain') {
+          drawExploreHalo(ctx, ob.x + ob.w * 0.5, ob.y + ob.h * 0.5, 130, '255, 220, 146', gAlpha);
+        } else if (
+          ob.kind === 'house' ||
+          ob.kind === 'shop' ||
+          ob.kind === 'hall' ||
+          ob.kind === 'mill' ||
+          ob.kind === 'greenhouse'
+        ) {
+          drawExploreHalo(ctx, ob.x + ob.w * 0.5, ob.y + ob.h + 12, 85, '255, 198, 108', gAlpha * 0.85);
+        }
+      }
+    } else if (
+      (isRaid || state.mode === 'FOREST_EXPLORE') &&
+      (lanternActive || cycle.nightFactor > 0.08)
+    ) {
+      // Tactical flashlight volumetric spill
+      ctx.save();
+      ctx.translate(player.x, player.y);
+      ctx.rotate(player.angle);
+      const coneAlpha = 0.1 + cycle.nightFactor * 0.18;
+      const grad = ctx.createRadialGradient(0, 0, 4, 0, 0, 360);
+      grad.addColorStop(0, `rgba(255, 238, 186, ${coneAlpha.toFixed(3)})`);
+      grad.addColorStop(0.55, `rgba(255, 224, 152, ${(coneAlpha * 0.35).toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(255, 210, 130, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(0, -6);
+      ctx.arc(0, 0, 360, -0.32, 0.32);
+      ctx.lineTo(0, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      if (krag.active) {
+        drawExploreHalo(ctx, krag.x, krag.y, 92, '255, 208, 102', 0.12 + cycle.nightFactor * 0.18);
+      }
+      for (const ally of state.crewAllies) {
+        drawExploreHalo(ctx, ally.x, ally.y, 82, '255, 214, 128', 0.08 + cycle.nightFactor * 0.16);
+      }
+    } else if (state.mode === 'HOPETOWN_FOUNDRY' && state.foundryLayout) {
+      const baseGlow = 0.14 + cycle.nightFactor * 0.24;
+      for (const pad of state.foundryLayout.pads) {
+        const unit = state.foundries[pad.padIndex];
+        if (unit?.built && unit.tier > 0) {
+          drawExploreHalo(
+            ctx,
+            pad.x,
+            pad.y,
+            145,
+            unit.activeRecipe || unit.readyOutput ? '255, 146, 52' : '255, 196, 110',
+            baseGlow * flicker
+          );
+        }
+      }
+      drawExploreHalo(
+        ctx,
+        state.foundryLayout.anvilSpot.x,
+        state.foundryLayout.anvilSpot.y,
+        105,
+        '255, 204, 116',
+        baseGlow * 0.8
+      );
+    }
+
+    ctx.restore();
+  }
+
+  // Screen-space golden hour / dawn warmth wash
+  if (cycle.warmGlaze > 0.02) {
+    const [gr, gg, gb] = cycle.glazeRgb;
+    const sunGrad = ctx.createLinearGradient(0, 0, width * 0.85, height);
+    sunGrad.addColorStop(0, `rgba(${gr}, ${gg}, ${gb}, ${(cycle.warmGlaze * 0.55).toFixed(3)})`);
+    sunGrad.addColorStop(0.6, `rgba(${gr}, ${gg}, ${gb}, ${(cycle.warmGlaze * 0.16).toFixed(3)})`);
+    sunGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = sunGrad;
+    ctx.fillRect(0, 0, width, height);
+  }
+}
+

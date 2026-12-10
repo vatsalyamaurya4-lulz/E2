@@ -231,9 +231,9 @@ export function TitleScreen({
                 </dd>
               </div>
               <div className="flex items-baseline justify-between gap-3">
-                <dt className="text-[#AEA496]">Steam Blast</dt>
+                <dt className="text-[#AEA496]">Steam Blast / Headlights</dt>
                 <dd className="font-mono text-xs font-semibold text-[#F2EDE4]">
-                  Space
+                  Space / L
                 </dd>
               </div>
               <div className="flex items-baseline justify-between gap-3">

@@ -3,21 +3,38 @@ import {
   LOCATIONS,
   TRADING_TOWN_IDS,
 } from '../game/catalog';
-import type { HudSnapshot } from '../game/types';
-import { CheckIcon, CloseIcon, FileTextIcon, MapIcon } from './Icons';
+import type { HudSnapshot, LocationId } from '../game/types';
+import {
+  CheckIcon,
+  CloseIcon,
+  CompassIcon,
+  FileTextIcon,
+  MapIcon,
+} from './Icons';
 
 interface NotesModalProps {
   hud: HudSnapshot;
   onClose: () => void;
   onOpenMap?: () => void;
+  onSetWaypoint?: (id: LocationId | null) => void;
 }
 
-export function NotesModal({ hud, onClose, onOpenMap }: NotesModalProps) {
+export function NotesModal({
+  hud,
+  onClose,
+  onOpenMap,
+  onSetWaypoint,
+}: NotesModalProps) {
   const collectedSet = new Set(hud.collectedPaperTowns);
   const collectedCount = TRADING_TOWN_IDS.filter((id) =>
     collectedSet.has(id)
   ).length;
-  const isComplete = hud.paperComplete || collectedCount >= TRADING_TOWN_IDS.length;
+  const isComplete =
+    hud.paperComplete || collectedCount >= TRADING_TOWN_IDS.length;
+  const obj = hud.activeObjective;
+  const objTargetLoc = obj.targetLocationId
+    ? LOCATIONS[obj.targetLocationId]
+    : null;
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0D0C0B]/82 p-4 md:p-6 backdrop-blur-xs">
@@ -75,8 +92,7 @@ export function NotesModal({ hud, onClose, onOpenMap }: NotesModalProps) {
                 </p>
                 <p className="mt-3 text-xs leading-relaxed text-[#5D4625]">
                   Every piece from the six valley towns fits edge-to-edge into a
-                  single handwritten note pointing back toward the forests around
-                  Millbrook.
+                  single handwritten note pointing back toward Millbrook Forest.
                 </p>
               </>
             ) : (
@@ -107,6 +123,42 @@ export function NotesModal({ hud, onClose, onOpenMap }: NotesModalProps) {
               </>
             )}
           </div>
+
+          {/* Active Objective Card after Notes Completed */}
+          {isComplete && (
+            <div className="rounded-md border border-[#6BE694]/40 bg-[#1B261E] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-[#6BE694]">
+                  Current Objective
+                </span>
+                <span className="font-mono font-semibold text-[#F5BE49] tabular-nums">
+                  {obj.progressText}
+                </span>
+              </div>
+              <div className="mt-1 font-display text-xl font-bold text-[#F6F2EA]">
+                {obj.title}
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-[#D0E3D4]">
+                {obj.detail}
+              </p>
+              {objTargetLoc && onSetWaypoint && hud.playMode === 'TRAIN' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSetWaypoint(objTargetLoc.id);
+                    onClose();
+                  }}
+                  className="mt-3 inline-flex items-center gap-1.5 rounded bg-[#E89020] px-3.5 py-2 text-xs font-bold text-[#161412] transition-colors hover:bg-[#F3A033] whitespace-nowrap cursor-pointer"
+                >
+                  <CompassIcon className="h-3.5 w-3.5" />
+                  <span>
+                    Pin Waypoint: {objTargetLoc.name} (
+                    {objTargetLoc.distanceMeters.toLocaleString()} m)
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
 
           {/* 6-Town Checklist */}
           <div>
@@ -179,7 +231,7 @@ export function NotesModal({ hud, onClose, onOpenMap }: NotesModalProps) {
                 className="inline-flex w-full items-center justify-center gap-2 rounded-md border border-[#F2EDE4]/15 bg-[#242220] px-4 py-2.5 text-xs font-semibold text-[#F2EDE4] transition-colors hover:border-[#E89020]/50 whitespace-nowrap cursor-pointer"
               >
                 <MapIcon className="h-3.5 w-3.5" />
-                <span>Open Route Map (M) to Pin Remaining Towns</span>
+                <span>Open Route Map (M) to Pin Locations</span>
               </button>
             </div>
           )}

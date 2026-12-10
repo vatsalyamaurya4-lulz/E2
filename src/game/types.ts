@@ -6,9 +6,15 @@ export type GameState =
   | 'MAP'
   | 'INTERACT'
   | 'NOTES'
+  | 'FOUNDRY'
   | 'GAME_OVER';
 
-export type PlayMode = 'TRAIN' | 'TOWN_EXPLORE' | 'RAID_EXPLORE';
+export type PlayMode =
+  | 'TRAIN'
+  | 'TOWN_EXPLORE'
+  | 'RAID_EXPLORE'
+  | 'FOREST_EXPLORE'
+  | 'HOPETOWN_FOUNDRY';
 
 export type WeaponId = 'pistol' | 'shotgun' | 'smg' | 'rifle' | 'launcher';
 
@@ -23,7 +29,77 @@ export type TrainUpgradeId =
   | 'flameSponsons'
   | 'teslaCoil'
   | 'reactiveSpikes'
-  | 'siegeMortar';
+  | 'siegeMortar'
+  | 'gatlingBunker'
+  | 'railgunCannon'
+  | 'rocketBattery'
+  | 'repairDrone'
+  | 'shockBumper'
+  | 'freightBooster';
+
+export type ResourceId =
+  | 'wood'
+  | 'stone'
+  | 'ironOre'
+  | 'goldOre'
+  | 'ironIngot'
+  | 'steelPlate'
+  | 'goldAlloy'
+  | 'dreadCore';
+
+export type ResourcesState = Record<ResourceId, number>;
+
+export interface ToolState {
+  axeLevel: number; // 0 = not found yet, 1..5
+  pickaxeLevel: number; // 0 = not crafted yet, 1..5
+}
+
+export type ExploreToolMode = 'weapon' | 'axe' | 'pickaxe';
+
+export type FoundryRecipeId =
+  | 'iron_ingot'
+  | 'steel_plate'
+  | 'gold_alloy'
+  | 'dread_core';
+
+export type MoldProductId =
+  | 'armor_plate'
+  | 'forged_barrel'
+  | 'bullion_bar'
+  | 'overclock_core';
+
+export interface FoundryUnitState {
+  padIndex: number; // 0..3
+  built: boolean;
+  tier: number; // 0 = empty pad, 1 = Stone Foundry, 2 = Blast Furnace, 3 = Dreadnought Crucible
+  activeRecipe: FoundryRecipeId | null;
+  progress: number; // elapsed seconds
+  duration: number; // total seconds
+  readyOutput: FoundryRecipeId | null;
+  readyCount: number;
+}
+
+export interface ForgedBuffsState {
+  armorPlates: number; // +120 Max Hull HP per plate
+  forgedBarrels: number; // +12% weapon & turret damage per stack (max 10)
+  overclockCores: number; // +18% fire rate & +250 Hull HP per stack (max 5)
+}
+
+export interface ActiveObjective {
+  stage:
+    | 'collect_notes'
+    | 'find_axe'
+    | 'chop_wood'
+    | 'craft_pickaxe'
+    | 'mine_stone_ore'
+    | 'build_foundry'
+    | 'smelt_and_mold'
+    | 'dreadnought_master';
+  title: string;
+  detail: string;
+  targetLocationId: LocationId | null;
+  progressText: string;
+}
 
 export type ZombieKind = 'shambler' | 'runner' | 'spitter' | 'brute' | 'boss';
 
@@ -73,7 +149,7 @@ export interface LocomotiveDefinition {
   primaryColor: string;
   secondaryColor: string;
   trimColor: string;
-  extraUpgradeLevels: number; // 0 for E2, +1 for E1 / Caledonian 812 / Pannier Tank
+  extraUpgradeLevels: number; // 0 for E2 (Lv 25), +1 for E1 / Caledonian 812 / Pannier Tank (Lv 26)
   maxSpeedKmhOverride: number | null; // 230 for Caledonian 812
   cargoCapacity: number; // 2 default, 4 for Pannier Tank
   bonusHullHp: number;
@@ -146,11 +222,13 @@ export interface WeaponDefinition {
   hotkey: string;
   description: string;
   unlockCost: number;
-  upgradeCosts: [number, number, number]; // Lv1->2, Lv2->3, Lv3->4
+  baseUpgradeCost: number;
+  upgradeCostGrowth: number;
   baseDamage: number;
   damagePerLevel: number;
   fireIntervalMs: number;
   fireIntervalStepMs: number;
+  minFireIntervalMs: number;
   magSize: number;
   magPerLevel: number;
   reloadMs: number;
@@ -166,20 +244,22 @@ export interface WeaponDefinition {
 export interface TrainUpgradeDefinition {
   id: TrainUpgradeId;
   name: string;
+  category: 'armor' | 'weapons' | 'heavy' | 'utility';
   description: string;
-  baseMaxLevel: number; // 4 base, 5 with E1 / Caledonian 812 / Pannier Tank
-  costs: [number, number, number, number, number]; // Lv1..Lv5
+  baseMaxLevel: number; // 25 base, 26 with E1 / Caledonian 812 / Pannier Tank
+  baseCost: number;
+  costGrowth: number;
   effectSummary: (level: number) => string;
 }
 
 export interface PlayerWeaponState {
   unlocked: boolean;
-  level: number; // 1 to 4
+  level: number; // 1 to 25
   ammo: number;
 }
 
 export interface TrainUpgradesState {
-  ramPlow: number; // 0 to 4 (or 5)
+  ramPlow: number; // 0 to 25 (or 26)
   boilerArmor: number;
   tankTurrets: number;
   cabFlak: number;
@@ -188,15 +268,28 @@ export interface TrainUpgradesState {
   teslaCoil: number;
   reactiveSpikes: number;
   siegeMortar: number;
+  gatlingBunker: number;
+  railgunCannon: number;
+  rocketBattery: number;
+  repairDrone: number;
+  shockBumper: number;
+  freightBooster: number;
 }
 
 export type WavePhase = 'COMBAT' | 'COOLDOWN';
+
+export type DayPhase = 'DAWN' | 'DAY' | 'GOLDEN' | 'DUSK' | 'NIGHT';
 
 export interface ActiveDialogue {
   npcName: string;
   npcRole: string;
   text: string;
-  actionKind?: 'open_freight' | 'heal_player' | 'none';
+  actionKind?:
+    | 'open_freight'
+    | 'heal_player'
+    | 'open_foundry'
+    | 'open_workshop'
+    | 'none';
   actionLabel?: string;
 }
 
@@ -221,7 +314,7 @@ export interface SaveGameData {
   waveCooldownTimer: number;
   locomotiveId: LocomotiveId;
   ownedLocomotives: LocomotiveId[];
-  upgrades: TrainUpgradesState;
+  upgrades: Partial<TrainUpgradesState>;
   weapons: Record<WeaponId, PlayerWeaponState>;
   activeWeapon: WeaponId;
   crew: CrewState;
@@ -239,6 +332,14 @@ export interface SaveGameData {
   deliveriesCompleted: number;
   steamCharge: number;
   collectedPaperTowns?: LocationId[];
+  trainLightsOn?: boolean;
+  trainLightsManual?: boolean;
+  resources?: Partial<ResourcesState>;
+  tools?: ToolState;
+  foundries?: FoundryUnitState[];
+  forgedBuffs?: Partial<ForgedBuffsState>;
+  totalSmeltedCount?: number;
+  totalMoldedCount?: number;
 }
 
 export interface SaveSlotSummary {
@@ -259,6 +360,7 @@ export interface HudSnapshot {
   exploreLocationId: LocationId | null;
   exploreLocationName: string | null;
   explorePrompt: string | null;
+  exploreToolMode: ExploreToolMode;
   activeDialogue: ActiveDialogue | null;
   playerHp: number;
   playerMaxHp: number;
@@ -266,15 +368,30 @@ export interface HudSnapshot {
   raidTargetKills: number;
   raidOutcome: 'ACTIVE' | 'VICTORY' | 'DEFEAT' | null;
   raidCoinsReward: number;
+  forestAlliesNames: string[];
+  forestKills: number;
+  forestAxeFound: boolean;
   collectedPaperTowns: LocationId[];
   paperComplete: boolean;
+  resources: ResourcesState;
+  tools: ToolState;
+  foundries: FoundryUnitState[];
+  forgedBuffs: ForgedBuffsState;
+  totalSmeltedCount: number;
+  totalMoldedCount: number;
+  activeObjective: ActiveObjective;
   hp: number;
   maxHp: number;
   coins: number;
   score: number;
   kills: number;
   day: number;
-  dayProgress: number; // 0..1 progress to next dawn
+  dayProgress: number; // 0..1 progress through 24h day-night cycle
+  dayPhase: DayPhase;
+  timeOfDayLabel: string;
+  clockText: string;
+  trainLightsOn: boolean;
+  trainLightsManual: boolean;
   distanceMeters: number; // total odometer distance driven
   trainPositionMeters: number; // live continuous loop position 0..14399m
   wave: number;
@@ -288,8 +405,8 @@ export interface HudSnapshot {
   regionLabel: string;
   locomotiveId: LocomotiveId;
   ownedLocomotives: LocomotiveId[];
-  maxTrainUpgradeLevel: number; // 4 on E2, 5 on E1 / 812 / Pannier
-  maxCargoCapacity: number; // 2 default, 4 on Pannier Tank
+  maxTrainUpgradeLevel: number; // 25 on E2, 26 on E1 / 812 / Pannier
+  maxCargoCapacity: number; // 2 default + freightBooster bonus, 4 base on Pannier Tank
   maxSpeedKmh: number;
   crew: CrewState;
   warehouses: Record<LocationId, WarehouseStatus>;

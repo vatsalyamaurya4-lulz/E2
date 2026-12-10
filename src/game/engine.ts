@@ -1,21 +1,26 @@
 import { soundEngine } from './audio';
 import {
+  BASE_MAX_TRAIN_UPGRADE_LEVEL,
   calculateCargoPayout,
   CAMERA_ZOOM,
   COMPLETE_PAPER_MESSAGE,
   DAY_DURATION_SECONDS,
+  getFreightBonusCars,
   getLocomotiveMaxForwardPxPerSec,
   getLocomotiveMaxSpeedKmh,
   getMaxHullHp,
   getMaxTrainUpgradeLevel,
+  getTrainUpgradeCost,
   getWaveZombieCount,
   getWeaponStats,
+  getWeaponUpgradeCost,
   HOPETOWN_DEFENSE_COSTS,
   isWarehouseStocked,
   LOCATION_ORDER,
   LOCATIONS,
   LOCOMOTIVES,
   LOOP_CIRCUMFERENCE_METERS,
+  MAX_WEAPON_LEVEL,
   PIXELS_PER_METER,
   RAID_TARGET_ZOMBIES,
   RIVER_CROSSINGS,
@@ -29,14 +34,36 @@ import {
   wrapMeters,
 } from './catalog';
 import {
+  AXE_TIERS,
+  computeActiveObjective,
+  createEmptyForgedBuffs,
+  createEmptyResources,
+  createInitialFoundries,
+  FOUNDRY_BUILD_TIERS,
+  FOUNDRY_RECIPES,
+  hasResources,
+  MOLD_PRODUCTS,
+  PICKAXE_TIERS,
+  spendResources,
+} from './crafting';
+import {
+  buildHopeTownFoundryLayout,
+  buildMillbrookForestLayout,
   buildRaidLayout,
   buildTownLayout,
   pointHitsBulletObstacle,
   resolveCircleWorldCollision,
+  type ForestLayout,
+  type ForestResourceNode,
+  type HopeTownFoundryLayout,
   type RaidLayout,
   type TownLayout,
 } from './exploration';
-import { renderExplorationScene } from './explorationRenderer';
+import {
+  renderExplorationScene,
+  type RenderCrewAlly,
+} from './explorationRenderer';
+import { evaluateDayCycle } from './lighting';
 import {
   type RenderCoin,
   type RenderDecal,
@@ -54,14 +81,22 @@ import type {
   ActiveDialogue,
   CargoContract,
   CrewState,
+  ExploreToolMode,
+  ForgedBuffsState,
+  FoundryRecipeId,
+  FoundryUnitState,
   GameState,
   HudSnapshot,
   LocationId,
   LocomotiveId,
   MapLocationDefinition,
+  MoldProductId,
+  NpcId,
   PlayerWeaponState,
   PlayMode,
+  ResourcesState,
   SaveGameData,
+  ToolState,
   TrainUpgradeId,
   TrainUpgradesState,
   WarehouseStatus,
@@ -99,6 +134,13 @@ interface LightningEntity extends RenderLightningArc {
   maxLife: number;
 }
 
+interface CrewAllyEntity extends RenderCrewAlly {
+  fireCooldown: number;
+  healCooldown: number;
+  weaponKind: 'carbine' | 'scatter' | 'heavy' | 'sidearm';
+  slotIndex: number;
+}
+
 const HIGH_SCORE_KEY = 'iron_line_e2_highscore_v1';
 
 export class IronLineEngine {
@@ -123,7 +165,10 @@ export class IronLineEngine {
   private highScore = 0;
 
   private day = 1;
-  private dayElapsed = 0;
+  private dayElapsed = DAY_DURATION_SECONDS * 0.16;
+  private trainLightsOn = false;
+  private trainLightsManual = false;
+  private lastNightLightsAuto = false;
   private medicHealTimer = 0;
 
   private wave = 1;
@@ -194,21 +239,38 @@ export class IronLineEngine {
   private noseStarboardAngle = 0.35;
   private flakAngle = 0;
   private siegeAngle = 0;
+  private gatlingAngle = 0;
+  private railgunAngle = 0;
   private portCooldown = 0;
   private starboardCooldown = 0;
   private nosePortCooldown = 0;
   private noseStarboardCooldown = 0;
   private flakCooldown = 0;
   private siegeCooldown = 0;
+  private gatlingCooldown = 0;
+  private railgunCooldown = 0;
+  private rocketCooldown = 0;
   private flameCooldown = 0;
   private flameActiveTimer = 0;
   private teslaCooldown = 0;
+  private shockwaveTimer = 0;
+  private shockwaveCooldown = 0;
+  private railgunBeam: {
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+    alpha: number;
+  } | null = null;
   private portFlash = 0;
   private starboardFlash = 0;
   private nosePortFlash = 0;
   private noseStarboardFlash = 0;
   private flakFlash = 0;
   private siegeFlash = 0;
+  private gatlingFlash = 0;
+  private railgunFlash = 0;
+  private rocketFlash = 0;
 
   private cameraX = 100;
   private shakeMag = 0;
@@ -228,14 +290,27 @@ export class IronLineEngine {
   private floatingTexts: RenderFloatingText[] = [];
   private lightningArcs: LightningEntity[] = [];
 
-  // On-foot Town Exploration, Warehouse Raid Exploration & 6-Town Torn Paper Mystery
+  // Resources, Tools, Foundries & Forged Dreadnought Upgrades
+  private resources: ResourcesState = createEmptyResources();
+  private tools: ToolState = { axeLevel: 0, pickaxeLevel: 0 };
+  private foundries: FoundryUnitState[] = createInitialFoundries();
+  private forgedBuffs: ForgedBuffsState = createEmptyForgedBuffs();
+  private totalSmeltedCount = 0;
+  private totalMoldedCount = 0;
+
+  // On-foot Town Exploration, Warehouse Raid, Millbrook Forest & HopeTown Foundry Yard
   private playMode: PlayMode = 'TRAIN';
   private exploreLocationId: LocationId | null = null;
   private townLayout: TownLayout | null = null;
   private raidLayout: RaidLayout | null = null;
+  private forestLayout: ForestLayout | null = null;
+  private foundryLayout: HopeTownFoundryLayout | null = null;
   private activeDialogue: ActiveDialogue | null = null;
   private explorePrompt: string | null = null;
   private collectedPaperTowns: LocationId[] = [];
+  private exploreToolMode: ExploreToolMode = 'weapon';
+  private toolSwingTimer = 0;
+  private toolSwingCooldown = 0;
 
   private playerHp = 100;
   private playerMaxHp = 100;
@@ -256,7 +331,12 @@ export class IronLineEngine {
   private kragFireCooldown = 0;
   private kragMuzzleFlash = 0;
 
-  // Warehouse Raid combat state (kill 30 zombies to win)
+  // Full Invincible Recruited Train Crew Squad (Millbrook Forest)
+  private crewAllies: CrewAllyEntity[] = [];
+  private forestKills = 0;
+  private forestSpawnTimer = 1.6;
+
+  // Warehouse Raid & Forest combat entities
   private raidKills = 0;
   private raidSpawned = 0;
   private raidSpawnTimer = 0;
@@ -331,9 +411,22 @@ export class IronLineEngine {
       teslaCoil: 0,
       reactiveSpikes: 0,
       siegeMortar: 0,
+      gatlingBunker: 0,
+      railgunCannon: 0,
+      rocketBattery: 0,
+      repairDrone: 0,
+      shockBumper: 0,
+      freightBooster: 0,
     };
 
-    this.maxHp = getMaxHullHp(0, this.locomotiveId);
+    this.resources = createEmptyResources();
+    this.tools = { axeLevel: 0, pickaxeLevel: 0 };
+    this.foundries = createInitialFoundries();
+    this.forgedBuffs = createEmptyForgedBuffs();
+    this.totalSmeltedCount = 0;
+    this.totalMoldedCount = 0;
+
+    this.maxHp = getMaxHullHp(0, this.locomotiveId, 0, 0);
     this.hp = this.maxHp;
     this.hitFlash = 0;
     this.coins = 0;
@@ -342,7 +435,10 @@ export class IronLineEngine {
     this.totalDistancePx = 0;
 
     this.day = 1;
-    this.dayElapsed = 0;
+    this.dayElapsed = DAY_DURATION_SECONDS * 0.16;
+    this.trainLightsOn = false;
+    this.trainLightsManual = false;
+    this.lastNightLightsAuto = false;
     this.medicHealTimer = 0;
 
     this.wave = 1;
@@ -407,21 +503,32 @@ export class IronLineEngine {
     this.noseStarboardAngle = 0.35;
     this.flakAngle = 0;
     this.siegeAngle = 0;
+    this.gatlingAngle = 0;
+    this.railgunAngle = 0;
     this.portCooldown = 0;
     this.starboardCooldown = 0;
     this.nosePortCooldown = 0;
     this.noseStarboardCooldown = 0;
     this.flakCooldown = 0;
     this.siegeCooldown = 0;
+    this.gatlingCooldown = 0;
+    this.railgunCooldown = 0;
+    this.rocketCooldown = 0;
     this.flameCooldown = 0;
     this.flameActiveTimer = 0;
     this.teslaCooldown = 0;
+    this.shockwaveTimer = 0;
+    this.shockwaveCooldown = 0;
+    this.railgunBeam = null;
     this.portFlash = 0;
     this.starboardFlash = 0;
     this.nosePortFlash = 0;
     this.noseStarboardFlash = 0;
     this.flakFlash = 0;
     this.siegeFlash = 0;
+    this.gatlingFlash = 0;
+    this.railgunFlash = 0;
+    this.rocketFlash = 0;
 
     this.cameraX = 110;
     this.shakeMag = 0;
@@ -438,9 +545,17 @@ export class IronLineEngine {
     this.exploreLocationId = null;
     this.townLayout = null;
     this.raidLayout = null;
+    this.forestLayout = null;
+    this.foundryLayout = null;
     this.activeDialogue = null;
     this.explorePrompt = null;
     this.collectedPaperTowns = [];
+    this.exploreToolMode = 'weapon';
+    this.toolSwingTimer = 0;
+    this.toolSwingCooldown = 0;
+    this.crewAllies = [];
+    this.forestKills = 0;
+    this.forestSpawnTimer = 1.6;
     this.playerHp = 100;
     this.playerMaxHp = 100;
     this.playerHitFlash = 0;
@@ -521,6 +636,14 @@ export class IronLineEngine {
       deliveriesCompleted: this.deliveriesCompleted,
       steamCharge: this.steamCharge,
       collectedPaperTowns: [...this.collectedPaperTowns],
+      trainLightsOn: this.trainLightsOn,
+      trainLightsManual: this.trainLightsManual,
+      resources: { ...this.resources },
+      tools: { ...this.tools },
+      foundries: this.foundries.map((f) => ({ ...f })),
+      forgedBuffs: { ...this.forgedBuffs },
+      totalSmeltedCount: this.totalSmeltedCount,
+      totalMoldedCount: this.totalMoldedCount,
     };
   }
 
@@ -547,7 +670,49 @@ export class IronLineEngine {
       teslaCoil: data.upgrades?.teslaCoil ?? 0,
       reactiveSpikes: data.upgrades?.reactiveSpikes ?? 0,
       siegeMortar: data.upgrades?.siegeMortar ?? 0,
+      gatlingBunker: data.upgrades?.gatlingBunker ?? 0,
+      railgunCannon: data.upgrades?.railgunCannon ?? 0,
+      rocketBattery: data.upgrades?.rocketBattery ?? 0,
+      repairDrone: data.upgrades?.repairDrone ?? 0,
+      shockBumper: data.upgrades?.shockBumper ?? 0,
+      freightBooster: data.upgrades?.freightBooster ?? 0,
     };
+
+    this.resources = {
+      ...createEmptyResources(),
+      ...(data.resources ?? {}),
+    };
+    this.tools = {
+      axeLevel: Math.max(0, Math.min(AXE_TIERS.length, data.tools?.axeLevel ?? 0)),
+      pickaxeLevel: Math.max(
+        0,
+        Math.min(PICKAXE_TIERS.length, data.tools?.pickaxeLevel ?? 0)
+      ),
+    };
+    if (Array.isArray(data.foundries) && data.foundries.length === 4) {
+      this.foundries = data.foundries.map((f, idx) => {
+        const tier = Math.max(0, Math.min(3, f.tier ?? 0));
+        return {
+          padIndex: idx,
+          built: Boolean(f.built || tier > 0),
+          tier,
+          activeRecipe: f.activeRecipe ?? null,
+          progress: Math.max(0, f.progress ?? 0),
+          duration: Math.max(0, f.duration ?? 0),
+          readyOutput: f.readyOutput ?? null,
+          readyCount: Math.max(0, f.readyCount ?? 0),
+        };
+      });
+    } else {
+      this.foundries = createInitialFoundries();
+    }
+    this.forgedBuffs = {
+      armorPlates: Math.max(0, data.forgedBuffs?.armorPlates ?? 0),
+      forgedBarrels: Math.max(0, data.forgedBuffs?.forgedBarrels ?? 0),
+      overclockCores: Math.max(0, data.forgedBuffs?.overclockCores ?? 0),
+    };
+    this.totalSmeltedCount = Math.max(0, data.totalSmeltedCount ?? 0);
+    this.totalMoldedCount = Math.max(0, data.totalMoldedCount ?? 0);
 
     this.trainX = Number.isFinite(data.trainX) ? data.trainX : 0;
     this.trainVx = 0;
@@ -555,7 +720,12 @@ export class IronLineEngine {
     this.nextObstacleX = this.trainX + 920;
     this.nextCrateX = this.trainX + 640;
 
-    this.maxHp = getMaxHullHp(this.upgrades.boilerArmor, this.locomotiveId);
+    this.maxHp = getMaxHullHp(
+      this.upgrades.boilerArmor,
+      this.locomotiveId,
+      this.forgedBuffs.armorPlates,
+      this.forgedBuffs.overclockCores
+    );
     this.hp = Math.max(1, Math.min(this.maxHp, data.hp ?? this.maxHp));
     this.coins = Math.max(0, data.coins ?? 0);
     this.score = Math.max(0, data.score ?? 0);
@@ -563,7 +733,14 @@ export class IronLineEngine {
     this.totalDistancePx = Math.max(0, data.totalDistancePx ?? 0);
 
     this.day = Math.max(1, data.day ?? 1);
-    this.dayElapsed = Math.max(0, data.dayElapsed ?? 0);
+    this.dayElapsed = Math.max(0, data.dayElapsed ?? DAY_DURATION_SECONDS * 0.16);
+    const loadedCycle = evaluateDayCycle(this.dayElapsed / DAY_DURATION_SECONDS);
+    this.trainLightsManual = Boolean(data.trainLightsManual);
+    this.trainLightsOn =
+      typeof data.trainLightsOn === 'boolean'
+        ? data.trainLightsOn
+        : loadedCycle.nightFactor > 0.14;
+    this.lastNightLightsAuto = loadedCycle.nightFactor > 0.14;
     this.wave = Math.max(1, data.wave ?? 1);
     this.wavePhase = data.wavePhase === 'COOLDOWN' ? 'COOLDOWN' : 'COMBAT';
     this.waveTotalZombies = data.waveTotalZombies ?? getWaveZombieCount(this.wave);
@@ -582,7 +759,7 @@ export class IronLineEngine {
         if (data.weapons[id]) {
           this.weapons[id] = {
             unlocked: Boolean(data.weapons[id].unlocked),
-            level: Math.max(1, Math.min(4, data.weapons[id].level || 1)),
+            level: Math.max(1, Math.min(MAX_WEAPON_LEVEL, data.weapons[id].level || 1)),
             ammo: Math.max(0, data.weapons[id].ammo ?? WEAPONS[id].magSize),
           };
         }
@@ -665,7 +842,20 @@ export class IronLineEngine {
   }
 
   private getCargoCapacity(): number {
-    return LOCOMOTIVES[this.locomotiveId].cargoCapacity;
+    return (
+      LOCOMOTIVES[this.locomotiveId].cargoCapacity +
+      getFreightBonusCars(this.upgrades.freightBooster)
+    );
+  }
+
+  private getEffectiveWeaponStats(id: WeaponId) {
+    return getWeaponStats(
+      id,
+      this.weapons[id].level,
+      this.crew.ordnanceAboard,
+      this.forgedBuffs.forgedBarrels,
+      this.forgedBuffs.overclockCores
+    );
   }
 
   private refreshTownContracts(townId: LocationId) {
@@ -702,6 +892,51 @@ export class IronLineEngine {
     }
   }
 
+  public toggleTrainLights() {
+    this.trainLightsManual = true;
+    this.trainLightsOn = !this.trainLightsOn;
+    soundEngine.playReload();
+    const label =
+      this.playMode === 'TRAIN'
+        ? this.trainLightsOn
+          ? 'Locomotive Headlamps ON'
+          : 'Locomotive Headlamps OFF'
+        : this.playMode === 'RAID_EXPLORE'
+          ? this.trainLightsOn
+            ? 'Tactical Flashlight ON'
+            : 'Tactical Flashlight OFF'
+          : this.trainLightsOn
+            ? 'Railway Lantern ON'
+            : 'Railway Lantern OFF';
+    this.showBanner(label, 1.8);
+    this.emitHud();
+  }
+
+  private updateDayNightCycle(dt: number, rateScale = 1) {
+    this.dayElapsed += dt * rateScale;
+    if (this.dayElapsed >= DAY_DURATION_SECONDS) {
+      this.advanceDay(false);
+    }
+    const cycle = evaluateDayCycle(this.dayElapsed / DAY_DURATION_SECONDS);
+    const shouldAutoLight = cycle.nightFactor > 0.14;
+    if (shouldAutoLight !== this.lastNightLightsAuto) {
+      this.lastNightLightsAuto = shouldAutoLight;
+      // On natural dusk/dawn transitions, gently resume smart automatic headlamps
+      this.trainLightsManual = false;
+      if (this.trainLightsOn !== shouldAutoLight) {
+        this.trainLightsOn = shouldAutoLight;
+        if (shouldAutoLight && this.playMode === 'TRAIN') {
+          this.showBanner(
+            'Nightfall · Locomotive headlamps switched ON (Press L to toggle)',
+            2.8
+          );
+        }
+      }
+    } else if (!this.trainLightsManual) {
+      this.trainLightsOn = shouldAutoLight;
+    }
+  }
+
   private getNearbyLocation(): MapLocationDefinition | null {
     for (const id of LOCATION_ORDER) {
       const loc = LOCATIONS[id];
@@ -735,6 +970,12 @@ export class IronLineEngine {
     }
     if (this.playMode === 'RAID_EXPLORE' && this.raidLayout) {
       return `${this.raidLayout.name} · Warehouse Raid`;
+    }
+    if (this.playMode === 'FOREST_EXPLORE') {
+      return 'Millbrook Forest · Resource Expedition';
+    }
+    if (this.playMode === 'HOPETOWN_FOUNDRY') {
+      return 'HopeTown · Back Foundry District';
     }
     const nearby = this.getNearbyLocation();
     if (nearby) return nearby.name;
@@ -935,6 +1176,412 @@ export class IronLineEngine {
     return true;
   }
 
+  public enterMillbrookForest(): boolean {
+    if (this.wavePhase !== 'COOLDOWN') {
+      this.showBanner('Clear the wave before entering Millbrook Forest', 2.6);
+      this.emitHud();
+      return false;
+    }
+    const allPapers = TRADING_TOWN_IDS.every((id) =>
+      this.collectedPaperTowns.includes(id)
+    );
+    if (!allPapers) {
+      this.showBanner(
+        `Assemble all 6 Torn Town Notes (${this.collectedPaperTowns.length}/6) to uncover the Millbrook Forest trail!`,
+        3.6
+      );
+      this.emitHud();
+      return false;
+    }
+
+    const layout = buildMillbrookForestLayout();
+    this.playMode = 'FOREST_EXPLORE';
+    this.exploreLocationId = 'millbrook_town';
+    this.forestLayout = layout;
+    this.townLayout = null;
+    this.raidLayout = null;
+    this.foundryLayout = null;
+    this.activeDialogue = null;
+    this.explorePrompt = null;
+
+    this.playerX = layout.spawnX;
+    this.playerY = layout.spawnY;
+    this.playerAngle = -Math.PI / 2;
+    this.playerWalkPhase = 0;
+    this.playerHp = this.playerMaxHp;
+    this.playerHitFlash = 0;
+    this.playerInvuln = 0.8;
+    this.exploreCamX = this.playerX;
+    this.exploreCamY = this.playerY - 80;
+    this.exploreToolMode = this.tools.axeLevel > 0 ? 'axe' : 'weapon';
+    this.toolSwingTimer = 0;
+    this.toolSwingCooldown = 0;
+
+    // Spawn EVERY recruited NPC currently aboard the train as an invincible fighter!
+    this.crewAllies = [];
+    const roster: Array<{
+      present: boolean;
+      id: NpcId;
+      name: string;
+      role: string;
+      coatColor: string;
+      hatColor: string;
+      weaponKind: CrewAllyEntity['weaponKind'];
+    }> = [
+      {
+        present: this.crew.survivorAboard,
+        id: 'survivor',
+        name: 'Eli Vance',
+        role: 'Scout',
+        coatColor: '#3D6B4A',
+        hatColor: '#6E5338',
+        weaponKind: 'carbine',
+      },
+      {
+        present: this.crew.pillagerAboard,
+        id: 'pillager',
+        name: 'Krag Rusk',
+        role: 'Raider',
+        coatColor: '#7D3025',
+        hatColor: '#B84A34',
+        weaponKind: 'scatter',
+      },
+      {
+        present: this.crew.ordnanceAboard,
+        id: 'ordnance',
+        name: 'Sgt. Korr',
+        role: 'Armorer',
+        coatColor: '#4E5840',
+        hatColor: '#D99426',
+        weaponKind: 'heavy',
+      },
+      {
+        present: this.crew.medicAboard,
+        id: 'medic',
+        name: 'Dr. Lind',
+        role: 'Field Medic',
+        coatColor: '#DCE2E0',
+        hatColor: '#3C9A6E',
+        weaponKind: 'sidearm',
+      },
+    ];
+
+    let idx = 0;
+    for (const member of roster) {
+      if (!member.present) continue;
+      const offsetX = (idx - 1.5) * 62;
+      this.crewAllies.push({
+        id: member.id,
+        name: member.name,
+        role: member.role,
+        x: layout.spawnX + offsetX,
+        y: layout.spawnY - 46,
+        angle: -Math.PI / 2,
+        walkPhase: idx * 1.1,
+        muzzleFlash: 0,
+        coatColor: member.coatColor,
+        hatColor: member.hatColor,
+        healPulseTimer: 0,
+        fireCooldown: 0.35 + idx * 0.12,
+        healCooldown: 4.5,
+        weaponKind: member.weaponKind,
+        slotIndex: idx,
+      });
+      idx += 1;
+    }
+
+    this.forestKills = 0;
+    this.forestSpawnTimer = 1.4;
+    this.raidZombies = [];
+    this.raidProjectiles = [];
+    this.raidCoins = [];
+    this.raidParticles = [];
+    this.raidDecals = [];
+    this.raidFloatingTexts = [];
+    this.raidMedkits = [
+      { id: this.nextEntityId++, x: 760, y: 740, bob: 0.3 },
+      { id: this.nextEntityId++, x: 1160, y: 740, bob: 1.9 },
+    ];
+    this.raidOutcome = null;
+
+    this.trainVx = 0;
+    this.keys.clear();
+    this.mouseDown = false;
+    this.reloading = false;
+    this.setGameState('PLAYING');
+
+    soundEngine.playSteamWhistleBlast();
+    const crewText =
+      this.crewAllies.length > 0
+        ? `${this.crewAllies.length} invincible crew member${this.crewAllies.length > 1 ? 's' : ''} deployed with you!`
+        : 'Recruit crew along the loop to bring invincible allies into the forest!';
+    this.showBanner(
+      this.tools.axeLevel === 0
+        ? `Millbrook Forest · Find the Woodsman's Axe in the central clearing · ${crewText}`
+        : `Millbrook Forest · Press 6 Axe / 7 Pickaxe / 1-5 Guns (or E near trees & rocks) · ${crewText}`,
+      5.0
+    );
+    this.emitHud();
+    return true;
+  }
+
+  public enterHopeTownFoundry(): boolean {
+    if (this.wavePhase !== 'COOLDOWN') {
+      this.showBanner('Clear the wave before walking to HopeTown Back Foundry', 2.6);
+      this.emitHud();
+      return false;
+    }
+    const layout = buildHopeTownFoundryLayout();
+    this.playMode = 'HOPETOWN_FOUNDRY';
+    this.exploreLocationId = 'hopetown';
+    this.foundryLayout = layout;
+    this.townLayout = null;
+    this.raidLayout = null;
+    this.forestLayout = null;
+    this.activeDialogue = null;
+    this.explorePrompt = null;
+    this.playerX = layout.spawnX;
+    this.playerY = layout.spawnY;
+    this.playerAngle = -Math.PI / 2;
+    this.playerWalkPhase = 0;
+    this.exploreCamX = this.playerX;
+    this.exploreCamY = this.playerY - 80;
+    this.trainVx = 0;
+    this.keys.clear();
+    this.mouseDown = false;
+    this.setGameState('PLAYING');
+
+    soundEngine.playReload();
+    this.showBanner(
+      'HopeTown Back Foundry District · Walk to any Foundry Pad or the Molding Anvil & press E to build, melt ores, and mold upgrades!',
+      4.5
+    );
+    this.emitHud();
+    return true;
+  }
+
+  public openFoundryModal() {
+    if (this.gameState === 'TITLE_MENU' || this.gameState === 'GAME_OVER') return;
+    if (this.gameState === 'FOUNDRY') {
+      this.setGameState('PLAYING');
+      return;
+    }
+    this.activeDialogue = null;
+    this.setGameState('FOUNDRY');
+  }
+
+  public closeFoundryModal() {
+    if (this.gameState === 'FOUNDRY') {
+      this.setGameState('PLAYING');
+    }
+  }
+
+  public selectExploreToolMode(mode: ExploreToolMode) {
+    if (mode === 'axe' && this.tools.axeLevel <= 0) {
+      this.showBanner(
+        "No Axe yet — Find the Woodsman's Axe in the center of Millbrook Forest!",
+        2.6
+      );
+      this.emitHud();
+      return;
+    }
+    if (mode === 'pickaxe' && this.tools.pickaxeLevel <= 0) {
+      this.showBanner(
+        'No Pickaxe yet — Press B (Workshop -> Tools) or visit HopeTown Foundry to craft a Pickaxe!',
+        2.8
+      );
+      this.emitHud();
+      return;
+    }
+    this.exploreToolMode = mode;
+    soundEngine.playReload();
+    this.emitHud();
+  }
+
+  public craftOrUpgradeTool(tool: 'axe' | 'pickaxe'): boolean {
+    const tiers = tool === 'axe' ? AXE_TIERS : PICKAXE_TIERS;
+    const currentLvl = tool === 'axe' ? this.tools.axeLevel : this.tools.pickaxeLevel;
+    if (tool === 'axe' && currentLvl === 0) {
+      this.showBanner(
+        "Find the Woodsman's Axe in Millbrook Forest first before forging upgrades!",
+        3.0
+      );
+      this.emitHud();
+      return false;
+    }
+    if (currentLvl >= tiers.length) return false;
+    const nextTier = tiers[currentLvl];
+    if (!nextTier) return false;
+    if (this.coins < nextTier.coinCost || !hasResources(this.resources, nextTier.cost)) {
+      return false;
+    }
+    this.coins -= nextTier.coinCost;
+    spendResources(this.resources, nextTier.cost);
+    if (tool === 'axe') {
+      this.tools.axeLevel = nextTier.level;
+    } else {
+      this.tools.pickaxeLevel = nextTier.level;
+    }
+    soundEngine.playUpgrade();
+    this.showBanner(`Forged ${nextTier.name} (Lv ${nextTier.level})!`, 3.2);
+    this.autosave(`Autosave · ${nextTier.name}`);
+    this.emitHud();
+    return true;
+  }
+
+  public buildOrUpgradeFoundry(padIndex: number): boolean {
+    const unit = this.foundries[padIndex];
+    if (!unit || unit.tier >= FOUNDRY_BUILD_TIERS.length) return false;
+    const nextTier = FOUNDRY_BUILD_TIERS[unit.tier];
+    if (!nextTier) return false;
+    if (this.coins < nextTier.coinCost || !hasResources(this.resources, nextTier.cost)) {
+      return false;
+    }
+    this.coins -= nextTier.coinCost;
+    spendResources(this.resources, nextTier.cost);
+    unit.built = true;
+    unit.tier = nextTier.tier;
+    soundEngine.playUpgrade();
+    soundEngine.playSteamWhistleBlast();
+    this.showBanner(
+      `Foundry Pad #${padIndex + 1} upgraded to ${nextTier.name} (Tier ${unit.tier})!`,
+      3.4
+    );
+    this.autosave(`Autosave · Foundry T${unit.tier}`);
+    this.emitHud();
+    return true;
+  }
+
+  public startFoundrySmelt(padIndex: number, recipeId: FoundryRecipeId): boolean {
+    const unit = this.foundries[padIndex];
+    const recipe = FOUNDRY_RECIPES.find((r) => r.id === recipeId);
+    if (!unit || !recipe || !unit.built || unit.tier < recipe.minFoundryTier) return false;
+    if (unit.activeRecipe || unit.readyOutput) return false;
+    if (!hasResources(this.resources, recipe.inputs)) return false;
+
+    spendResources(this.resources, recipe.inputs);
+    const tierDef = FOUNDRY_BUILD_TIERS[Math.max(0, unit.tier - 1)];
+    const duration = Math.max(2, recipe.durationSec / (tierDef?.speedMult ?? 1));
+    unit.activeRecipe = recipeId;
+    unit.progress = 0;
+    unit.duration = duration;
+    unit.readyOutput = null;
+    unit.readyCount = 0;
+    soundEngine.playReload();
+    this.showBanner(
+      `Foundry #${padIndex + 1}: Melting ${recipe.name} (${Math.ceil(duration)}s)`,
+      2.6
+    );
+    this.emitHud();
+    return true;
+  }
+
+  public collectFoundryOutput(padIndex: number): boolean {
+    const unit = this.foundries[padIndex];
+    if (!unit || !unit.readyOutput) return false;
+    const recipe = FOUNDRY_RECIPES.find((r) => r.id === unit.readyOutput);
+    if (!recipe) return false;
+    const totalOut = Math.max(recipe.outputAmount, unit.readyCount);
+    this.resources[recipe.outputResource] += totalOut;
+    this.totalSmeltedCount += totalOut;
+    unit.activeRecipe = null;
+    unit.progress = 0;
+    unit.duration = 0;
+    unit.readyOutput = null;
+    unit.readyCount = 0;
+
+    soundEngine.playCoinPickup();
+    soundEngine.playUpgrade();
+    this.showBanner(
+      `Collected +${totalOut} ${recipe.name} from Foundry #${padIndex + 1}!`,
+      2.8
+    );
+    this.emitHud();
+    return true;
+  }
+
+  public moldFoundryProduct(productId: MoldProductId): boolean {
+    const prod = MOLD_PRODUCTS.find((p) => p.id === productId);
+    if (!prod) return false;
+    if (this.coins < prod.coinCost || !hasResources(this.resources, prod.inputs)) {
+      return false;
+    }
+    this.coins -= prod.coinCost;
+    spendResources(this.resources, prod.inputs);
+    this.totalMoldedCount += 1;
+
+    if (productId === 'armor_plate') {
+      this.forgedBuffs.armorPlates += 1;
+      const oldMax = this.maxHp;
+      this.maxHp = getMaxHullHp(
+        this.upgrades.boilerArmor,
+        this.locomotiveId,
+        this.forgedBuffs.armorPlates,
+        this.forgedBuffs.overclockCores
+      );
+      this.hp = Math.min(this.maxHp, this.hp + Math.max(120, this.maxHp - oldMax));
+      this.showBanner('Molded Dreadnought Armor Plate (+120 Max Hull & +120 HP)!', 3.4);
+    } else if (productId === 'forged_barrel') {
+      this.forgedBuffs.forgedBarrels += 1;
+      this.showBanner(
+        `Molded Tempered Gun Barrel (+${this.forgedBuffs.forgedBarrels * 12}% Total Weapon Damage)!`,
+        3.4
+      );
+    } else if (productId === 'bullion_bar') {
+      this.coins += 3000;
+      this.score += 6000;
+      this.saveHighScore();
+      soundEngine.playCoinPickup();
+      this.showBanner('Cast Royal Gold Bullion Bars (+3,000 Coins)!', 3.4);
+    } else if (productId === 'overclock_core') {
+      this.forgedBuffs.overclockCores += 1;
+      const oldMax = this.maxHp;
+      this.maxHp = getMaxHullHp(
+        this.upgrades.boilerArmor,
+        this.locomotiveId,
+        this.forgedBuffs.armorPlates,
+        this.forgedBuffs.overclockCores
+      );
+      this.hp = Math.min(this.maxHp, this.hp + Math.max(250, this.maxHp - oldMax));
+      this.showBanner(
+        `Molded Dreadnought Overclock Core #${this.forgedBuffs.overclockCores} (+18% Fire Rate & +250 Max Hull)!`,
+        3.6
+      );
+    }
+    soundEngine.playUpgrade();
+    this.autosave(`Autosave · Molded ${prod.name}`);
+    this.emitHud();
+    return true;
+  }
+
+  private updateFoundries(dt: number) {
+    let anyFinished = false;
+    for (const unit of this.foundries) {
+      if (unit.built && unit.activeRecipe && !unit.readyOutput) {
+        unit.progress = Math.min(unit.duration, unit.progress + dt);
+        if (unit.progress >= unit.duration) {
+          const recipe = FOUNDRY_RECIPES.find((r) => r.id === unit.activeRecipe);
+          const tierDef = FOUNDRY_BUILD_TIERS[Math.max(0, unit.tier - 1)];
+          const bonus =
+            tierDef && Math.random() < tierDef.bonusOutputChance ? 1 : 0;
+          unit.readyOutput = unit.activeRecipe;
+          unit.readyCount = (recipe?.outputAmount ?? 1) + bonus;
+          unit.activeRecipe = null;
+          unit.progress = 0;
+          unit.duration = 0;
+          anyFinished = true;
+          this.showBanner(
+            `HopeTown Foundry #${unit.padIndex + 1} finished melting ${recipe?.name ?? 'Ore'}!`,
+            3.2
+          );
+        }
+      }
+    }
+    if (anyFinished) {
+      soundEngine.playCoinPickup();
+    }
+  }
+
   public exitExploration() {
     if (this.playMode === 'TRAIN') return;
     const prevMode = this.playMode;
@@ -942,6 +1589,9 @@ export class IronLineEngine {
     this.exploreLocationId = null;
     this.townLayout = null;
     this.raidLayout = null;
+    this.forestLayout = null;
+    this.foundryLayout = null;
+    this.crewAllies = [];
     this.activeDialogue = null;
     this.explorePrompt = null;
     this.raidOutcome = null;
@@ -962,7 +1612,11 @@ export class IronLineEngine {
     this.showBanner(
       prevMode === 'RAID_EXPLORE'
         ? 'Back aboard your locomotive · Wave intermission resumed'
-        : 'Boarded your locomotive at the station platform',
+        : prevMode === 'FOREST_EXPLORE'
+          ? 'Returned from Millbrook Forest with your crew & harvested resources'
+          : prevMode === 'HOPETOWN_FOUNDRY'
+            ? 'Boarded your locomotive at HopeTown platform'
+            : 'Boarded your locomotive at the station platform',
       2.8
     );
     this.emitHud();
@@ -979,6 +1633,10 @@ export class IronLineEngine {
     this.activeDialogue = null;
     if (dlg.actionKind === 'open_freight') {
       this.setGameState('INTERACT');
+      return;
+    }
+    if (dlg.actionKind === 'open_foundry') {
+      this.setGameState('FOUNDRY');
       return;
     }
     if (dlg.actionKind === 'heal_player') {
@@ -1026,9 +1684,10 @@ export class IronLineEngine {
     });
 
     if (allFound) {
+      this.waypointLocationId = 'millbrook_town';
       this.showBanner(
-        `ALL 6 PAPERS ASSEMBLED: "${COMPLETE_PAPER_MESSAGE}"`,
-        6.5
+        `ALL 6 PAPERS ASSEMBLED: "${COMPLETE_PAPER_MESSAGE}" — New Objective: Go to Millbrook Crossing & enter Millbrook Forest!`,
+        7.0
       );
       this.autosave('Autosave · Complete Paper Assembled');
       this.setGameState('NOTES');
@@ -1039,6 +1698,208 @@ export class IronLineEngine {
       );
       this.autosave(`Autosave · Paper ${count}/6`);
       this.emitHud();
+    }
+  }
+
+  private claimForestAxe() {
+    if (this.tools.axeLevel > 0) return;
+    this.tools.axeLevel = 1;
+    this.exploreToolMode = 'axe';
+    soundEngine.playUpgrade();
+    soundEngine.playCoinPickup();
+    this.raidFloatingTexts.push({
+      x: this.playerX,
+      y: this.playerY - 42,
+      text: "FOUND WOODSMAN'S AXE!",
+      color: '#FFE48F',
+      life: 2.0,
+      maxLife: 2.0,
+      scale: 1.3,
+    });
+    this.showBanner(
+      "Claimed Woodsman's Axe! Press 6 / Click or E near trees to chop Wood · Craft a Pickaxe in Workshop (B) to mine Stone & Ores!",
+      5.2
+    );
+    this.autosave("Autosave · Found Woodsman's Axe");
+    this.emitHud();
+  }
+
+  private swingForestTool(autoTarget?: ForestResourceNode): boolean {
+    if (!this.forestLayout || this.toolSwingCooldown > 0) return false;
+
+    // Pick closest harvestable node in front or within reach
+    let target: ForestResourceNode | null = autoTarget ?? null;
+    if (!target) {
+      let bestDist = 96;
+      for (const n of this.forestLayout.nodes) {
+        if (n.depleted) continue;
+        const d = Math.hypot(n.x - this.playerX, n.y - this.playerY) - n.radius;
+        if (d < bestDist) {
+          bestDist = d;
+          target = n;
+        }
+      }
+    }
+
+    if (!target) {
+      this.toolSwingTimer = 0.24;
+      this.toolSwingCooldown = 0.28;
+      soundEngine.playReload();
+      return false;
+    }
+
+    const isTree = target.kind === 'pine' || target.kind === 'oak';
+    if (isTree) {
+      if (this.tools.axeLevel <= 0) {
+        this.showBanner("Find the Woodsman's Axe in the center clearing first!", 2.5);
+        return false;
+      }
+      this.exploreToolMode = 'axe';
+      const tier = AXE_TIERS[Math.min(AXE_TIERS.length - 1, this.tools.axeLevel - 1)];
+      this.playerAngle = Math.atan2(target.y - this.playerY, target.x - this.playerX);
+      this.toolSwingTimer = 0.26;
+      this.toolSwingCooldown = Math.max(0.18, 0.42 - tier.level * 0.045);
+      target.hp -= tier.chopPower;
+      target.hitFlash = 1;
+      soundEngine.playRamCrush();
+
+      for (let k = 0; k < 5; k++) {
+        const a = Math.random() * Math.PI * 2;
+        this.raidParticles.push({
+          x: target.x,
+          y: target.y,
+          vx: Math.cos(a) * (45 + Math.random() * 85),
+          vy: Math.sin(a) * (45 + Math.random() * 85),
+          size: 4,
+          endSize: 1.5,
+          color: k % 2 === 0 ? '#A87642' : '#58A856',
+          alpha: 0.9,
+          life: 0.3,
+          maxLife: 0.3,
+          kind: 'debris',
+          rot: 0,
+          vrot: 0,
+        });
+      }
+
+      if (target.hp <= 0) {
+        target.depleted = true;
+        target.respawnTimer = 28;
+        const yieldAmt = tier.woodYield + (target.kind === 'oak' ? 2 : 0);
+        this.resources.wood += yieldAmt;
+        this.score += yieldAmt * 15;
+        soundEngine.playCoinPickup();
+        this.raidFloatingTexts.push({
+          x: target.x,
+          y: target.y - 26,
+          text: `+${yieldAmt} WOOD`,
+          color: '#E5B576',
+          life: 1.3,
+          maxLife: 1.3,
+          scale: 1.15,
+        });
+      }
+      this.emitHud();
+      return true;
+    } else {
+      // Mineral node: stone / iron_vein / gold_vein
+      if (this.tools.pickaxeLevel <= 0) {
+        this.showBanner(
+          'Craft a Wooden Pickaxe first (Press B -> Tools tab, 12 Wood) to mine Stone!',
+          3.2
+        );
+        return false;
+      }
+      const tier =
+        PICKAXE_TIERS[Math.min(PICKAXE_TIERS.length - 1, this.tools.pickaxeLevel - 1)];
+      const reqLevel = target.kind === 'gold_vein' ? 3 : 1;
+      if (tier.level < reqLevel) {
+        const needed = PICKAXE_TIERS[reqLevel - 1]?.name ?? 'Forged Iron Pickaxe';
+        this.showBanner(`Requires ${needed} (Lv ${reqLevel}) to mine Gold Ore!`, 3.0);
+        soundEngine.playReload();
+        return false;
+      }
+      this.exploreToolMode = 'pickaxe';
+      this.playerAngle = Math.atan2(target.y - this.playerY, target.x - this.playerX);
+      this.toolSwingTimer = 0.26;
+      this.toolSwingCooldown = Math.max(0.18, 0.44 - tier.level * 0.045);
+      target.hp -= tier.chopPower;
+      target.hitFlash = 1;
+      soundEngine.playHullHit();
+
+      const sparkCol =
+        target.kind === 'gold_vein'
+          ? '#F5C445'
+          : target.kind === 'iron_vein'
+            ? '#E0884E'
+            : '#C9C4B8';
+      for (let k = 0; k < 6; k++) {
+        const a = Math.random() * Math.PI * 2;
+        this.raidParticles.push({
+          x: target.x,
+          y: target.y,
+          vx: Math.cos(a) * (55 + Math.random() * 95),
+          vy: Math.sin(a) * (55 + Math.random() * 95),
+          size: 3.5,
+          endSize: 1,
+          color: sparkCol,
+          alpha: 0.95,
+          life: 0.28,
+          maxLife: 0.28,
+          kind: 'spark',
+          rot: 0,
+          vrot: 0,
+        });
+      }
+
+      if (target.hp <= 0) {
+        target.depleted = true;
+        target.respawnTimer = 32;
+        const yieldAmt =
+          target.kind === 'stone'
+            ? tier.stoneYield
+            : target.kind === 'iron_vein'
+              ? tier.ironOreYield
+              : Math.max(3, tier.goldOreYield);
+        if (target.kind === 'stone') {
+          this.resources.stone += yieldAmt;
+          this.raidFloatingTexts.push({
+            x: target.x,
+            y: target.y - 26,
+            text: `+${yieldAmt} STONE`,
+            color: '#D6D2C7',
+            life: 1.3,
+            maxLife: 1.3,
+            scale: 1.15,
+          });
+        } else if (target.kind === 'iron_vein') {
+          this.resources.ironOre += yieldAmt;
+          this.raidFloatingTexts.push({
+            x: target.x,
+            y: target.y - 26,
+            text: `+${yieldAmt} IRON ORE`,
+            color: '#F2A36B',
+            life: 1.3,
+            maxLife: 1.3,
+            scale: 1.2,
+          });
+        } else {
+          this.resources.goldOre += yieldAmt;
+          this.raidFloatingTexts.push({
+            x: target.x,
+            y: target.y - 26,
+            text: `+${yieldAmt} GOLD ORE`,
+            color: '#FFE066',
+            life: 1.4,
+            maxLife: 1.4,
+            scale: 1.25,
+          });
+        }
+        this.score += yieldAmt * 25;
+        soundEngine.playCoinPickup();
+      }
+      this.emitHud();
+      return true;
     }
   }
 
@@ -1108,6 +1969,80 @@ export class IronLineEngine {
       ) {
         this.exitExploration();
       }
+    } else if (this.playMode === 'FOREST_EXPLORE' && this.forestLayout) {
+      // 1. Woodsman's Axe in central mossy stump
+      const stump = this.forestLayout.axeStump;
+      if (
+        this.tools.axeLevel === 0 &&
+        Math.hypot(this.playerX - stump.x, this.playerY - stump.y) <= 84
+      ) {
+        this.claimForestAxe();
+        return;
+      }
+
+      // 2. Return to train gate
+      const ex = this.forestLayout.exitRect;
+      if (
+        this.playerX >= ex.x - 24 &&
+        this.playerX <= ex.x + ex.w + 24 &&
+        this.playerY >= ex.y - 24 &&
+        this.playerY <= ex.y + ex.h + 24
+      ) {
+        this.exitExploration();
+        return;
+      }
+
+      // 3. Auto-chop / auto-mine nearest tree or ore vein with E!
+      this.swingForestTool();
+    } else if (this.playMode === 'HOPETOWN_FOUNDRY' && this.foundryLayout) {
+      if (this.activeDialogue) {
+        this.activeDialogue = null;
+        this.emitHud();
+        return;
+      }
+      // 1. Check nearby Foundry Pad (collect immediately if ready, else open Foundry Console)
+      for (const pad of this.foundryLayout.pads) {
+        if (Math.hypot(this.playerX - pad.x, this.playerY - pad.y) <= 105) {
+          const unit = this.foundries[pad.padIndex];
+          if (unit?.readyOutput) {
+            this.collectFoundryOutput(pad.padIndex);
+          } else {
+            this.openFoundryModal();
+          }
+          return;
+        }
+      }
+      // 2. Check Molding Anvil
+      const anvil = this.foundryLayout.anvilSpot;
+      if (Math.hypot(this.playerX - anvil.x, this.playerY - anvil.y) <= 96) {
+        this.openFoundryModal();
+        return;
+      }
+      // 3. Check Foundry NPCs
+      for (const npc of this.foundryLayout.npcs) {
+        if (Math.hypot(this.playerX - npc.x, this.playerY - npc.y) <= 94) {
+          this.activeDialogue = {
+            npcName: npc.name,
+            npcRole: npc.role,
+            text: npc.dialogue,
+            actionKind: npc.actionKind,
+            actionLabel: npc.actionLabel,
+          };
+          soundEngine.playReload();
+          this.emitHud();
+          return;
+        }
+      }
+      // 4. Return to train gate
+      const ex = this.foundryLayout.exitRect;
+      if (
+        this.playerX >= ex.x - 24 &&
+        this.playerX <= ex.x + ex.w + 24 &&
+        this.playerY >= ex.y - 24 &&
+        this.playerY <= ex.y + ex.h + 24
+      ) {
+        this.exitExploration();
+      }
     }
   }
 
@@ -1174,8 +2109,8 @@ export class IronLineEngine {
     const hpRatio = this.maxHp > 0 ? this.hp / this.maxHp : 1;
     this.locomotiveId = targetId;
 
-    // Clamp any Lv5 upgrades if switching back to default E2 (preserves balance cleanly)
-    const maxCap = 4 + def.extraUpgradeLevels;
+    // Clamp any Lv26 upgrades if switching back to default E2
+    const maxCap = BASE_MAX_TRAIN_UPGRADE_LEVEL + def.extraUpgradeLevels;
     for (const k of Object.keys(this.upgrades) as TrainUpgradeId[]) {
       if (this.upgrades[k] > maxCap) {
         this.upgrades[k] = maxCap;
@@ -1183,11 +2118,17 @@ export class IronLineEngine {
     }
 
     // Trim active cargo only if exceeding new locomotive's cargo capacity
-    if (this.activeCargo.length > def.cargoCapacity) {
-      this.activeCargo = this.activeCargo.slice(0, def.cargoCapacity);
+    const newCap = this.getCargoCapacity();
+    if (this.activeCargo.length > newCap) {
+      this.activeCargo = this.activeCargo.slice(0, newCap);
     }
 
-    this.maxHp = getMaxHullHp(this.upgrades.boilerArmor, this.locomotiveId);
+    this.maxHp = getMaxHullHp(
+      this.upgrades.boilerArmor,
+      this.locomotiveId,
+      this.forgedBuffs.armorPlates,
+      this.forgedBuffs.overclockCores
+    );
     this.hp = alreadyOwned
       ? Math.min(this.maxHp, Math.max(Math.round(this.maxHp * hpRatio), 40))
       : this.maxHp;
@@ -1685,7 +2626,8 @@ export class IronLineEngine {
         this.gameState === 'WORKSHOP' ||
         this.gameState === 'MAP' ||
         this.gameState === 'INTERACT' ||
-        this.gameState === 'NOTES'
+        this.gameState === 'NOTES' ||
+        this.gameState === 'FOUNDRY'
       ) {
         this.setGameState('PLAYING');
       } else {
@@ -1704,7 +2646,8 @@ export class IronLineEngine {
         this.gameState === 'WORKSHOP' ||
         this.gameState === 'MAP' ||
         this.gameState === 'INTERACT' ||
-        this.gameState === 'NOTES'
+        this.gameState === 'NOTES' ||
+        this.gameState === 'FOUNDRY'
       ) {
         this.activeDialogue = null;
         this.setGameState(this.gameState === 'WORKSHOP' ? 'PLAYING' : 'WORKSHOP');
@@ -1725,18 +2668,29 @@ export class IronLineEngine {
 
     if (code === 'KeyR') {
       this.startReload();
+    } else if (code === 'KeyL') {
+      this.toggleTrainLights();
     } else if (code === 'Space' && this.playMode === 'TRAIN') {
       this.triggerSteamBlast();
     } else if (code === 'Digit1') {
+      this.exploreToolMode = 'weapon';
       this.selectWeapon('pistol');
     } else if (code === 'Digit2') {
+      this.exploreToolMode = 'weapon';
       this.selectWeapon('shotgun');
     } else if (code === 'Digit3') {
+      this.exploreToolMode = 'weapon';
       this.selectWeapon('smg');
     } else if (code === 'Digit4') {
+      this.exploreToolMode = 'weapon';
       this.selectWeapon('rifle');
     } else if (code === 'Digit5') {
+      this.exploreToolMode = 'weapon';
       this.selectWeapon('launcher');
+    } else if (code === 'Digit6' && this.playMode === 'FOREST_EXPLORE') {
+      this.selectExploreToolMode('axe');
+    } else if (code === 'Digit7' && this.playMode === 'FOREST_EXPLORE') {
+      this.selectExploreToolMode('pickaxe');
     }
   }
 
@@ -1766,8 +2720,9 @@ export class IronLineEngine {
   public selectWeapon(id: WeaponId) {
     const wState = this.weapons[id];
     if (!wState || !wState.unlocked) return;
-    if (this.activeWeapon === id) return;
+    if (this.activeWeapon === id && this.exploreToolMode === 'weapon') return;
     this.activeWeapon = id;
+    this.exploreToolMode = 'weapon';
     this.reloading = false;
     this.reloadElapsed = 0;
     this.fireCooldown = 0.08;
@@ -1775,7 +2730,7 @@ export class IronLineEngine {
     this.emitHud();
   }
 
-  public buyOrUpgradeWeapon(id: WeaponId): boolean {
+  public buyOrUpgradeWeapon(id: WeaponId, count = 1): boolean {
     const def = WEAPONS[id];
     const wState = this.weapons[id];
     if (!wState.unlocked) {
@@ -1783,7 +2738,7 @@ export class IronLineEngine {
       this.coins -= def.unlockCost;
       wState.unlocked = true;
       wState.level = 1;
-      wState.ammo = getWeaponStats(id, 1, this.crew.ordnanceAboard).magSize;
+      wState.ammo = this.getEffectiveWeaponStats(id).magSize;
       this.activeWeapon = id;
       this.reloading = false;
       soundEngine.playUpgrade();
@@ -1792,34 +2747,49 @@ export class IronLineEngine {
       return true;
     }
 
-    if (wState.level >= 4) return false;
-    const cost = def.upgradeCosts[wState.level - 1];
-    if (this.coins < cost) return false;
+    let bought = 0;
+    for (let i = 0; i < count; i++) {
+      if (wState.level >= MAX_WEAPON_LEVEL) break;
+      const cost = getWeaponUpgradeCost(id, wState.level);
+      if (this.coins < cost) break;
+      this.coins -= cost;
+      wState.level += 1;
+      bought += 1;
+    }
+    if (bought === 0) return false;
 
-    this.coins -= cost;
-    wState.level += 1;
-    wState.ammo = getWeaponStats(id, wState.level, this.crew.ordnanceAboard).magSize;
+    wState.ammo = this.getEffectiveWeaponStats(id).magSize;
     this.activeWeapon = id;
     this.reloading = false;
     soundEngine.playUpgrade();
+    this.showBanner(`${def.name} upgraded to Lv ${wState.level}`, 2.2);
     this.emitHud();
     return true;
   }
 
-  public buyTrainUpgrade(id: TrainUpgradeId): boolean {
+  public buyTrainUpgrade(id: TrainUpgradeId, count = 1): boolean {
     const def = TRAIN_UPGRADES[id];
     const maxLvl = getMaxTrainUpgradeLevel(id, this.locomotiveId);
-    const current = this.upgrades[id];
-    if (current >= maxLvl) return false;
-    const cost = def.costs[current];
-    if (this.coins < cost) return false;
-
-    this.coins -= cost;
-    this.upgrades[id] = current + 1;
+    let bought = 0;
+    for (let i = 0; i < count; i++) {
+      const current = this.upgrades[id];
+      if (current >= maxLvl) break;
+      const cost = getTrainUpgradeCost(id, current, this.locomotiveId);
+      if (this.coins < cost) break;
+      this.coins -= cost;
+      this.upgrades[id] = current + 1;
+      bought += 1;
+    }
+    if (bought === 0) return false;
 
     if (id === 'boilerArmor') {
       const oldMax = this.maxHp;
-      this.maxHp = getMaxHullHp(this.upgrades.boilerArmor, this.locomotiveId);
+      this.maxHp = getMaxHullHp(
+        this.upgrades.boilerArmor,
+        this.locomotiveId,
+        this.forgedBuffs.armorPlates,
+        this.forgedBuffs.overclockCores
+      );
       this.hp = Math.min(this.maxHp, this.hp + (this.maxHp - oldMax));
     }
 
@@ -1937,8 +2907,14 @@ export class IronLineEngine {
         shakeX,
         shakeY,
         time: this.time,
+        dayProgress: this.dayElapsed / DAY_DURATION_SECONDS,
+        lightsOn: this.trainLightsOn,
         townLayout: this.townLayout,
         raidLayout: this.raidLayout,
+        forestLayout: this.forestLayout,
+        foundryLayout: this.foundryLayout,
+        foundries: this.foundries,
+        axeFound: this.tools.axeLevel > 0,
         paperCollected: Boolean(
           this.townLayout &&
             this.collectedPaperTowns.includes(this.townLayout.locationId)
@@ -1949,6 +2925,11 @@ export class IronLineEngine {
           angle: this.playerAngle,
           walkPhase: this.playerWalkPhase,
           weapon: this.activeWeapon,
+          toolMode: this.exploreToolMode,
+          axeLevel: this.tools.axeLevel,
+          pickaxeLevel: this.tools.pickaxeLevel,
+          toolSwing:
+            this.toolSwingTimer > 0 ? Math.min(1, this.toolSwingTimer / 0.26) : 0,
           recoil: this.recoil,
           muzzleFlash: this.muzzleFlash,
           hitFlash: this.playerHitFlash,
@@ -1963,6 +2944,7 @@ export class IronLineEngine {
           walkPhase: this.kragWalkPhase,
           muzzleFlash: this.kragMuzzleFlash,
         },
+        crewAllies: this.crewAllies,
         medkits: this.raidMedkits,
         zombies: this.raidZombies,
         projectiles: this.raidProjectiles,
@@ -1978,8 +2960,8 @@ export class IronLineEngine {
           : 0,
         showReticle:
           this.gameState === 'PLAYING' &&
-          this.playMode === 'RAID_EXPLORE' &&
-          this.raidOutcome === 'ACTIVE',
+          ((this.playMode === 'RAID_EXPLORE' && this.raidOutcome === 'ACTIVE') ||
+            this.playMode === 'FOREST_EXPLORE'),
         nearbyPrompt: this.activeDialogue ? null : this.explorePrompt,
       });
       return;
@@ -2036,6 +3018,10 @@ export class IronLineEngine {
                 id === 'hopetown'
                   ? this.day > this.hopeTownLastClaimedDay
                   : undefined,
+              hopeTownFoundriesBuilt:
+                id === 'hopetown'
+                  ? this.foundries.filter((f) => f.built).length
+                  : undefined,
               hasDeliverableCargo,
             };
           });
@@ -2073,6 +3059,7 @@ export class IronLineEngine {
       rivers,
       lightningArcs: this.lightningArcs,
       time: this.time,
+      dayProgress: this.dayElapsed / DAY_DURATION_SECONDS,
       train: {
         x: this.trainX,
         y: 0,
@@ -2093,15 +3080,23 @@ export class IronLineEngine {
         nosePortAngle: this.nosePortAngle,
         noseStarboardAngle: this.noseStarboardAngle,
         siegeAngle: this.siegeAngle,
+        gatlingAngle: this.gatlingAngle,
+        railgunAngle: this.railgunAngle,
         portFlash: this.portFlash,
         starboardFlash: this.starboardFlash,
         flakFlash: this.flakFlash,
         nosePortFlash: this.nosePortFlash,
         noseStarboardFlash: this.noseStarboardFlash,
         siegeFlash: this.siegeFlash,
+        gatlingFlash: this.gatlingFlash,
+        railgunFlash: this.railgunFlash,
+        rocketFlash: this.rocketFlash,
         flameActiveTimer: this.flameActiveTimer,
         steamBlastTimer: this.steamBlastTimer,
         steamBlastRadius: this.steamBlastRadius,
+        shockwaveTimer: this.shockwaveTimer,
+        railgunBeam: this.railgunBeam,
+        lightsOn: this.trainLightsOn,
       },
       zombies: this.zombies,
       projectiles: this.projectiles,
@@ -2155,8 +3150,17 @@ export class IronLineEngine {
     this.noseStarboardFlash = Math.max(0, this.noseStarboardFlash - dt * 16);
     this.flakFlash = Math.max(0, this.flakFlash - dt * 14);
     this.siegeFlash = Math.max(0, this.siegeFlash - dt * 12);
+    this.gatlingFlash = Math.max(0, this.gatlingFlash - dt * 18);
+    this.railgunFlash = Math.max(0, this.railgunFlash - dt * 10);
+    this.rocketFlash = Math.max(0, this.rocketFlash - dt * 12);
     this.flameActiveTimer = Math.max(0, this.flameActiveTimer - dt);
     this.steamBlastTimer = Math.max(0, this.steamBlastTimer - dt);
+    this.shockwaveTimer = Math.max(0, this.shockwaveTimer - dt);
+    this.shockwaveCooldown = Math.max(0, this.shockwaveCooldown - dt);
+    if (this.railgunBeam) {
+      this.railgunBeam.alpha = Math.max(0, this.railgunBeam.alpha - dt * 3.8);
+      if (this.railgunBeam.alpha <= 0.01) this.railgunBeam = null;
+    }
 
     // Decay crackling tesla lightning arcs
     for (let i = this.lightningArcs.length - 1; i >= 0; i--) {
@@ -2169,11 +3173,14 @@ export class IronLineEngine {
     const steamRate = 9.5 + this.upgrades.steamBoiler * 2.8;
     this.steamCharge = Math.min(100, this.steamCharge + steamRate * dt);
 
-    this.dayElapsed += dt;
-    if (this.dayElapsed >= DAY_DURATION_SECONDS) {
-      this.advanceDay(false);
-    }
+    this.updateDayNightCycle(dt, 1);
+    this.updateFoundries(dt);
 
+    // Passive Auto-Weld Hull Regenerator Drone + Medic repair
+    if (this.upgrades.repairDrone > 0 && this.hp > 0 && this.hp < this.maxHp) {
+      const regenRate = 1.2 + this.upgrades.repairDrone * 1.1;
+      this.hp = Math.min(this.maxHp, this.hp + regenRate * dt);
+    }
     if (this.crew.medicAboard && this.hp > 0 && this.hp < this.maxHp) {
       this.medicHealTimer += dt;
       if (this.medicHealTimer >= 4.0) {
@@ -2217,6 +3224,10 @@ export class IronLineEngine {
     this.playerHitFlash = Math.max(0, this.playerHitFlash - dt * 5);
     this.playerInvuln = Math.max(0, this.playerInvuln - dt);
     this.kragMuzzleFlash = Math.max(0, this.kragMuzzleFlash - dt * 16);
+    this.toolSwingTimer = Math.max(0, this.toolSwingTimer - dt);
+    this.toolSwingCooldown = Math.max(0, this.toolSwingCooldown - dt);
+    this.updateDayNightCycle(dt, 0.45);
+    this.updateFoundries(dt);
 
     if (this.bannerTimer > 0) {
       this.bannerTimer -= dt;
@@ -2392,12 +3403,604 @@ export class IronLineEngine {
           : onGate
             ? '[E] Retreat to Train'
             : null;
+    } else if (this.playMode === 'FOREST_EXPLORE' && this.forestLayout) {
+      this.playerAngle = Math.atan2(
+        mouseWorldY - this.playerY,
+        mouseWorldX - this.playerX
+      );
+      const forest = this.forestLayout;
+      const pPos = { x: this.playerX, y: this.playerY };
+      resolveCircleWorldCollision(
+        pPos,
+        15,
+        forest.obstacles,
+        62,
+        forest.width - 62,
+        68,
+        forest.height - 42
+      );
+      // Soft collision with intact trees/rocks so player walks around them smoothly
+      for (const n of forest.nodes) {
+        if (n.depleted) continue;
+        const dx = pPos.x - n.x;
+        const dy = pPos.y - n.y;
+        const minD = 15 + n.radius * 0.65;
+        const d = Math.hypot(dx, dy);
+        if (d > 0.001 && d < minD) {
+          pPos.x = n.x + (dx / d) * minD;
+          pPos.y = n.y + (dy / d) * minD;
+        }
+      }
+      this.playerX = pPos.x;
+      this.playerY = pPos.y;
+
+      const halfViewW = (this.viewportW * 0.5) / exploreZoom;
+      const halfViewH = (this.viewportH * 0.5) / exploreZoom;
+      const clampedCamX =
+        forest.width <= halfViewW * 2
+          ? forest.width * 0.5
+          : Math.max(halfViewW, Math.min(forest.width - halfViewW, this.playerX));
+      const clampedCamY =
+        forest.height <= halfViewH * 2
+          ? forest.height * 0.5
+          : Math.max(halfViewH, Math.min(forest.height - halfViewH, this.playerY));
+      this.exploreCamX += (clampedCamX - this.exploreCamX) * Math.min(1, dt * 7);
+      this.exploreCamY += (clampedCamY - this.exploreCamY) * Math.min(1, dt * 7);
+
+      this.updateForestExpedition(dt, forest);
+    } else if (this.playMode === 'HOPETOWN_FOUNDRY' && this.foundryLayout) {
+      if (moving) {
+        this.playerAngle = Math.atan2(my, mx);
+      }
+      const fy = this.foundryLayout;
+      const pPos = { x: this.playerX, y: this.playerY };
+      resolveCircleWorldCollision(
+        pPos,
+        15,
+        fy.obstacles,
+        74,
+        fy.width - 74,
+        82,
+        fy.height - 42
+      );
+      this.playerX = pPos.x;
+      this.playerY = pPos.y;
+
+      const halfViewW = (this.viewportW * 0.5) / exploreZoom;
+      const halfViewH = (this.viewportH * 0.5) / exploreZoom;
+      const clampedCamX =
+        fy.width <= halfViewW * 2
+          ? fy.width * 0.5
+          : Math.max(halfViewW, Math.min(fy.width - halfViewW, this.playerX));
+      const clampedCamY =
+        fy.height <= halfViewH * 2
+          ? fy.height * 0.5
+          : Math.max(halfViewH, Math.min(fy.height - halfViewH, this.playerY));
+      this.exploreCamX += (clampedCamX - this.exploreCamX) * Math.min(1, dt * 7);
+      this.exploreCamY += (clampedCamY - this.exploreCamY) * Math.min(1, dt * 7);
+
+      // Context prompt in HopeTown Back Foundry Yard
+      let prompt: string | null = null;
+      for (const pad of fy.pads) {
+        if (Math.hypot(this.playerX - pad.x, this.playerY - pad.y) <= 105) {
+          const unit = this.foundries[pad.padIndex];
+          prompt = unit?.readyOutput
+            ? `[E] Collect Melted Ingots (Foundry #${pad.padIndex + 1})`
+            : unit && unit.built
+              ? `[E] Manage Foundry #${pad.padIndex + 1} (T${unit.tier})`
+              : `[E] Build Foundry on ${pad.label}`;
+          break;
+        }
+      }
+      if (!prompt && Math.hypot(this.playerX - fy.anvilSpot.x, this.playerY - fy.anvilSpot.y) <= 96) {
+        prompt = '[E] Open Molding Anvil & Tool Forge';
+      }
+      if (!prompt) {
+        for (const npc of fy.npcs) {
+          if (Math.hypot(this.playerX - npc.x, this.playerY - npc.y) <= 94) {
+            prompt = `[E] Talk to ${npc.name}`;
+            break;
+          }
+        }
+      }
+      if (!prompt) {
+        const ex = fy.exitRect;
+        if (
+          this.playerX >= ex.x - 16 &&
+          this.playerX <= ex.x + ex.w + 16 &&
+          this.playerY >= ex.y - 16 &&
+          this.playerY <= ex.y + ex.h + 16
+        ) {
+          prompt = '[E] Board Your Train';
+        }
+      }
+      this.explorePrompt = prompt;
     }
 
     this.hudSyncTimer += dt;
     if (this.hudSyncTimer >= 0.055) {
       this.hudSyncTimer = 0;
       this.emitHud();
+    }
+  }
+
+  private updateForestExpedition(dt: number, forest: ForestLayout) {
+    // 1. Auto-pickup Woodsman's Axe if stepping right onto the central stump
+    const stumpDist = Math.hypot(
+      this.playerX - forest.axeStump.x,
+      this.playerY - forest.axeStump.y
+    );
+    if (this.tools.axeLevel === 0 && stumpDist <= 42) {
+      this.claimForestAxe();
+    }
+
+    // 2. Resource node hitFlash decay & regrowth timers
+    for (const n of forest.nodes) {
+      n.hitFlash = Math.max(0, n.hitFlash - dt * 5);
+      if (n.depleted) {
+        n.respawnTimer -= dt;
+        if (n.respawnTimer <= 0) {
+          n.depleted = false;
+          n.hp = n.maxHp;
+        }
+      }
+    }
+
+    // 3. Player weapon reload OR weapon fire / axe-pickaxe swing on Left-Click
+    this.fireCooldown = Math.max(0, this.fireCooldown - dt);
+    if (this.reloading) {
+      this.reloadElapsed += dt;
+      if (this.reloadElapsed >= this.reloadTotal) {
+        const wState = this.weapons[this.activeWeapon];
+        wState.ammo = this.getEffectiveWeaponStats(this.activeWeapon).magSize;
+        this.reloading = false;
+        this.reloadElapsed = 0;
+        soundEngine.playReload();
+        this.emitHud();
+      }
+    } else if (this.mouseDown) {
+      if (this.exploreToolMode === 'weapon') {
+        if (this.fireCooldown <= 0) this.fireRaidPlayerWeapon();
+      } else if (this.toolSwingCooldown <= 0) {
+        this.swingForestTool();
+      }
+    }
+
+    // 4. Spawn forest zombies steadily from woodland edges
+    this.forestSpawnTimer -= dt;
+    if (this.forestSpawnTimer <= 0 && this.raidZombies.length < 9) {
+      this.forestSpawnTimer = 2.0 + Math.random() * 1.1;
+      const pt =
+        forest.spawnEdges[Math.floor(Math.random() * forest.spawnEdges.length)];
+      const r = Math.random();
+      const kind: ZombieKind =
+        r < 0.12 ? 'brute' : r < 0.25 ? 'spitter' : r < 0.55 ? 'runner' : 'shambler';
+      const waveScale = 1 + Math.max(0, this.wave - 1) * 0.1;
+      const radius = kind === 'brute' ? 21 : kind === 'spitter' ? 15 : kind === 'runner' ? 12 : 14;
+      const hp = Math.round(
+        (kind === 'brute' ? 140 : kind === 'spitter' ? 46 : kind === 'runner' ? 30 : 42) *
+          waveScale
+      );
+      const speed = kind === 'runner' ? 124 : kind === 'brute' ? 56 : 78;
+      this.raidZombies.push({
+        id: this.nextEntityId++,
+        kind,
+        x: pt.x + (Math.random() - 0.5) * 30,
+        y: pt.y + (Math.random() - 0.5) * 30,
+        radius,
+        angle: Math.atan2(this.playerY - pt.y, this.playerX - pt.x),
+        hp,
+        maxHp: hp,
+        walkPhase: Math.random() * Math.PI * 2,
+        hitFlash: 0,
+        attackSwing: 0,
+        vx: 0,
+        vy: 0,
+        speed,
+        damage: kind === 'brute' ? 16 : 9,
+        coinValue: kind === 'brute' ? 15 : 5,
+        attackCooldown: 0.45,
+        spitCooldown: 2.0,
+        knockVx: 0,
+        knockVy: 0,
+      });
+    }
+
+    // 5. Update EVERY Recruited Invincible Train Crew Ally!
+    this.updateForestCrewAllies(dt, forest);
+
+    // 6. Update forest projectiles
+    for (let i = this.raidProjectiles.length - 1; i >= 0; i--) {
+      const p = this.raidProjectiles[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.life -= dt;
+      const out =
+        p.x < 44 || p.x > forest.width - 44 || p.y < 44 || p.y > forest.height - 44;
+      const hitCover = pointHitsBulletObstacle(p.x, p.y, forest.obstacles);
+      if (p.life <= 0 || out || hitCover) {
+        if (p.isExplosive && !p.fromEnemy) {
+          this.detonateRaidExplosion(p.x, p.y, p.explosiveRadius, p.damage, p.knockback);
+        }
+        this.raidProjectiles.splice(i, 1);
+        continue;
+      }
+
+      if (p.fromEnemy) {
+        // Enemy projectiles only hurt the player (crew allies are invincible!)
+        if (Math.hypot(p.x - this.playerX, p.y - this.playerY) <= 18 + p.radius) {
+          this.damagePlayerInForest(p.damage);
+          this.raidProjectiles.splice(i, 1);
+        }
+        continue;
+      }
+
+      let consumed = false;
+      for (let zi = this.raidZombies.length - 1; zi >= 0; zi--) {
+        const z = this.raidZombies[zi];
+        if (p.hitIds.has(z.id)) continue;
+        if (Math.hypot(p.x - z.x, p.y - z.y) <= z.radius + p.radius + 3) {
+          p.hitIds.add(z.id);
+          if (p.isExplosive) {
+            this.detonateRaidExplosion(p.x, p.y, p.explosiveRadius, p.damage, p.knockback);
+            consumed = true;
+            break;
+          } else {
+            const ang = Math.atan2(p.vy, p.vx);
+            z.knockVx += Math.cos(ang) * p.knockback * (z.kind === 'brute' ? 0.4 : 1);
+            z.knockVy += Math.sin(ang) * p.knockback * (z.kind === 'brute' ? 0.4 : 1);
+            this.damageRaidZombie(z, p.damage, p.color);
+            if (z.hp <= 0) this.forestKills += 1;
+            p.pierceLeft -= 1;
+            if (p.pierceLeft <= 0) {
+              consumed = true;
+              break;
+            }
+          }
+        }
+      }
+      if (consumed) this.raidProjectiles.splice(i, 1);
+    }
+
+    // 7. Update forest zombies
+    for (let i = this.raidZombies.length - 1; i >= 0; i--) {
+      const z = this.raidZombies[i];
+      z.hitFlash = Math.max(0, z.hitFlash - dt * 6);
+      z.attackSwing = Math.max(0, z.attackSwing - dt * 4);
+      z.attackCooldown = Math.max(0, z.attackCooldown - dt);
+      z.spitCooldown = Math.max(0, z.spitCooldown - dt);
+
+      const distPlayer = Math.hypot(this.playerX - z.x, this.playerY - z.y);
+      let targetX = this.playerX;
+      let targetY = this.playerY;
+      let chasingAlly: CrewAllyEntity | null = null;
+      for (const ally of this.crewAllies) {
+        const dA = Math.hypot(ally.x - z.x, ally.y - z.y);
+        if (dA < 135 && dA < distPlayer * 0.85) {
+          targetX = ally.x;
+          targetY = ally.y;
+          chasingAlly = ally;
+        }
+      }
+
+      const dx = targetX - z.x;
+      const dy = targetY - z.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      z.angle = Math.atan2(dy, dx);
+
+      if (z.kind === 'spitter' && !chasingAlly && distPlayer < 330 && distPlayer > 140) {
+        z.vx *= 0.85;
+        z.vy *= 0.85;
+        if (z.spitCooldown <= 0) {
+          z.spitCooldown = 2.8;
+          const a = Math.atan2(this.playerY - z.y, this.playerX - z.x);
+          this.raidProjectiles.push({
+            x: z.x + Math.cos(a) * z.radius,
+            y: z.y + Math.sin(a) * z.radius,
+            vx: Math.cos(a) * 300,
+            vy: Math.sin(a) * 300,
+            fromEnemy: true,
+            color: '#A8F244',
+            radius: 5.5,
+            isExplosive: false,
+            isPiercing: false,
+            isFlak: false,
+            life: 1.4,
+            damage: z.damage,
+            pierceLeft: 1,
+            hitIds: new Set<number>(),
+            explosiveRadius: 0,
+            knockback: 0,
+          });
+        }
+      } else {
+        z.vx = (dx / dist) * z.speed;
+        z.vy = (dy / dist) * z.speed;
+        z.walkPhase += dt * (z.kind === 'runner' ? 13 : 8);
+      }
+
+      z.x += (z.vx + z.knockVx) * dt;
+      z.y += (z.vy + z.knockVy) * dt;
+      z.knockVx *= Math.pow(0.06, dt);
+      z.knockVy *= Math.pow(0.06, dt);
+
+      resolveCircleWorldCollision(
+        z,
+        z.radius,
+        forest.obstacles,
+        50,
+        forest.width - 50,
+        50,
+        forest.height - 96
+      );
+
+      if (distPlayer <= z.radius + 17 && z.attackCooldown <= 0) {
+        z.attackCooldown = 0.95;
+        z.attackSwing = 1;
+        this.damagePlayerInForest(z.damage);
+      } else if (chasingAlly) {
+        const dA = Math.hypot(chasingAlly.x - z.x, chasingAlly.y - z.y);
+        if (dA <= z.radius + 18 && z.attackCooldown <= 0) {
+          // Invincible crew shrugs off zombie swipes and pushes them back!
+          z.attackCooldown = 1.0;
+          z.attackSwing = 1;
+          z.knockVx -= (dx / dist) * 155;
+          z.knockVy -= (dy / dist) * 155;
+        }
+      }
+    }
+
+    // 8. Pick up dropped Medkits & Coins
+    for (let i = this.raidMedkits.length - 1; i >= 0; i--) {
+      const mk = this.raidMedkits[i];
+      if (
+        this.playerHp < this.playerMaxHp &&
+        Math.hypot(this.playerX - mk.x, this.playerY - mk.y) < 34
+      ) {
+        this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 35);
+        this.raidMedkits.splice(i, 1);
+        soundEngine.playUpgrade();
+        this.raidFloatingTexts.push({
+          x: this.playerX,
+          y: this.playerY - 28,
+          text: '+35 HP MEDKIT',
+          color: '#6BE694',
+          life: 1.1,
+          maxLife: 1.1,
+          scale: 1.05,
+        });
+      }
+    }
+    for (let i = this.raidCoins.length - 1; i >= 0; i--) {
+      const c = this.raidCoins[i];
+      const d = Math.hypot(this.playerX - c.x, this.playerY - c.y);
+      if (d < 165) {
+        c.x += ((this.playerX - c.x) / (d || 1)) * 290 * dt;
+        c.y += ((this.playerY - c.y) / (d || 1)) * 290 * dt;
+      }
+      if (d < 24) {
+        this.coins += c.value;
+        this.score += c.value * 5;
+        soundEngine.playCoinPickup();
+        this.raidCoins.splice(i, 1);
+      }
+    }
+
+    // 9. Context Prompt for Millbrook Forest
+    let prompt: string | null = null;
+    if (this.tools.axeLevel === 0 && stumpDist <= 84) {
+      prompt = "[E] Claim Woodsman's Axe";
+    } else {
+      const ex = forest.exitRect;
+      if (
+        this.playerX >= ex.x - 16 &&
+        this.playerX <= ex.x + ex.w + 16 &&
+        this.playerY >= ex.y - 16 &&
+        this.playerY <= ex.y + ex.h + 16
+      ) {
+        prompt = '[E] Return to Train with Resources';
+      } else {
+        let closestNode: ForestResourceNode | null = null;
+        let closestD = 88;
+        for (const n of forest.nodes) {
+          if (n.depleted) continue;
+          const d = Math.hypot(n.x - this.playerX, n.y - this.playerY) - n.radius;
+          if (d < closestD) {
+            closestD = d;
+            closestNode = n;
+          }
+        }
+        if (closestNode) {
+          if (closestNode.kind === 'pine' || closestNode.kind === 'oak') {
+            prompt =
+              this.tools.axeLevel > 0
+                ? '[E] Chop Tree for Wood'
+                : "Find Woodsman's Axe in Clearing";
+          } else {
+            const label =
+              closestNode.kind === 'gold_vein'
+                ? 'Gold Ore Vein'
+                : closestNode.kind === 'iron_vein'
+                  ? 'Iron Ore Vein'
+                  : 'Stone Boulder';
+            const reqPick = closestNode.kind === 'gold_vein' ? 3 : 1;
+            prompt =
+              this.tools.pickaxeLevel >= reqPick
+                ? `[E] Mine ${label}`
+                : `Need Lv ${reqPick} Pickaxe (${label})`;
+          }
+        }
+      }
+    }
+    this.explorePrompt = prompt;
+  }
+
+  private updateForestCrewAllies(dt: number, forest: ForestLayout) {
+    const count = Math.max(1, this.crewAllies.length);
+    for (const ally of this.crewAllies) {
+      ally.muzzleFlash = Math.max(0, ally.muzzleFlash - dt * 16);
+      ally.healPulseTimer = Math.max(0, ally.healPulseTimer - dt);
+      ally.fireCooldown = Math.max(0, ally.fireCooldown - dt);
+
+      // Dr. Lind heals player periodically during forest combat!
+      if (ally.id === 'medic') {
+        ally.healCooldown -= dt;
+        if (ally.healCooldown <= 0 && this.playerHp < this.playerMaxHp) {
+          ally.healCooldown = 5.5;
+          ally.healPulseTimer = 0.8;
+          this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 12);
+          this.raidFloatingTexts.push({
+            x: this.playerX,
+            y: this.playerY - 32,
+            text: '+12 HP (DR. LIND)',
+            color: '#82F0B0',
+            life: 1.1,
+            maxLife: 1.1,
+            scale: 1.0,
+          });
+        }
+      }
+
+      // Desired guard formation point circling the player
+      const formAngle = (ally.slotIndex / count) * Math.PI * 2 + this.time * 0.22;
+      const desiredX = this.playerX + Math.cos(formAngle) * 102;
+      const desiredY = this.playerY + Math.sin(formAngle) * 102;
+
+      // Nearest zombie threatening the team
+      let target: ZombieEntity | null = null;
+      let bestScore = Infinity;
+      for (const z of this.raidZombies) {
+        const dAlly = Math.hypot(z.x - ally.x, z.y - ally.y);
+        const dPlayer = Math.hypot(z.x - this.playerX, z.y - this.playerY);
+        const score = dAlly * 0.5 + dPlayer * 0.5;
+        if (dAlly <= 540 && score < bestScore) {
+          bestScore = score;
+          target = z;
+        }
+      }
+
+      const toFormX = desiredX - ally.x;
+      const toFormY = desiredY - ally.y;
+      const dForm = Math.hypot(toFormX, toFormY) || 1;
+      let moveX = 0;
+      let moveY = 0;
+      if (dForm > 40) {
+        moveX = toFormX / dForm;
+        moveY = toFormY / dForm;
+      }
+
+      if (Math.abs(moveX) > 0.05 || Math.abs(moveY) > 0.05) {
+        const spd = 215;
+        ally.x += moveX * spd * dt;
+        ally.y += moveY * spd * dt;
+        ally.walkPhase += dt * 10;
+      }
+
+      resolveCircleWorldCollision(
+        ally,
+        15,
+        forest.obstacles,
+        58,
+        forest.width - 58,
+        64,
+        forest.height - 96
+      );
+
+      if (target) {
+        const aim = Math.atan2(target.y - ally.y, target.x - ally.x);
+        ally.angle = lerpAngle(ally.angle, aim, dt * 12);
+        if (ally.fireCooldown <= 0 && Math.abs(angleDiff(ally.angle, aim)) < 0.35) {
+          ally.muzzleFlash = 1;
+          const sx = ally.x + Math.cos(ally.angle) * 22;
+          const sy = ally.y + Math.sin(ally.angle) * 22;
+          if (ally.weaponKind === 'scatter') {
+            ally.fireCooldown = 0.85;
+            for (let p = 0; p < 4; p++) {
+              const a = ally.angle + (Math.random() - 0.5) * 0.22;
+              this.raidProjectiles.push({
+                x: sx,
+                y: sy,
+                vx: Math.cos(a) * 820,
+                vy: Math.sin(a) * 820,
+                fromEnemy: false,
+                color: '#F5BE49',
+                radius: 2.8,
+                isExplosive: false,
+                isPiercing: false,
+                isFlak: false,
+                life: 0.55,
+                damage: 24,
+                pierceLeft: 1,
+                hitIds: new Set<number>(),
+                explosiveRadius: 0,
+                knockback: 145,
+              });
+            }
+          } else if (ally.weaponKind === 'heavy') {
+            ally.fireCooldown = 0.24;
+            const a = ally.angle + (Math.random() - 0.5) * 0.08;
+            this.raidProjectiles.push({
+              x: sx,
+              y: sy,
+              vx: Math.cos(a) * 960,
+              vy: Math.sin(a) * 960,
+              fromEnemy: false,
+              color: '#FF9E40',
+              radius: 3.1,
+              isExplosive: false,
+              isPiercing: true,
+              isFlak: false,
+              life: 0.72,
+              damage: 28,
+              pierceLeft: 2,
+              hitIds: new Set<number>(),
+              explosiveRadius: 0,
+              knockback: 90,
+            });
+          } else {
+            ally.fireCooldown = ally.weaponKind === 'carbine' ? 0.42 : 0.62;
+            const a = ally.angle + (Math.random() - 0.5) * 0.06;
+            this.raidProjectiles.push({
+              x: sx,
+              y: sy,
+              vx: Math.cos(a) * 900,
+              vy: Math.sin(a) * 900,
+              fromEnemy: false,
+              color: ally.id === 'medic' ? '#82F0B0' : '#9BE5FF',
+              radius: 2.8,
+              isExplosive: false,
+              isPiercing: false,
+              isFlak: false,
+              life: 0.7,
+              damage: ally.weaponKind === 'carbine' ? 32 : 20,
+              pierceLeft: 1,
+              hitIds: new Set<number>(),
+              explosiveRadius: 0,
+              knockback: 85,
+            });
+          }
+          soundEngine.playTurretShot(false);
+        }
+      } else if (Math.abs(moveX) > 0.05 || Math.abs(moveY) > 0.05) {
+        ally.angle = lerpAngle(ally.angle, Math.atan2(moveY, moveX), dt * 8);
+      }
+    }
+  }
+
+  private damagePlayerInForest(amount: number) {
+    if (this.playerInvuln > 0) return;
+    this.playerHp = Math.max(0, this.playerHp - amount);
+    this.playerHitFlash = 1;
+    this.playerInvuln = 0.5;
+    this.shakeMag = Math.max(this.shakeMag, 5);
+    soundEngine.playHullHit();
+    if (this.playerHp <= 0) {
+      this.playerHp = this.playerMaxHp;
+      this.exitExploration();
+      this.showBanner(
+        'Your invincible crew pulled you safely back to the train! All harvested resources were kept.',
+        4.6
+      );
     }
   }
 
@@ -2638,7 +4241,7 @@ export class IronLineEngine {
   private fireRaidPlayerWeapon() {
     const id = this.activeWeapon;
     const wState = this.weapons[id];
-    const stats = getWeaponStats(id, wState.level, this.crew.ordnanceAboard);
+    const stats = this.getEffectiveWeaponStats(id);
     if (wState.ammo <= 0) {
       this.startReload();
       return;
@@ -3134,11 +4737,7 @@ export class IronLineEngine {
 
   private startReload() {
     const wState = this.weapons[this.activeWeapon];
-    const stats = getWeaponStats(
-      this.activeWeapon,
-      wState.level,
-      this.crew.ordnanceAboard
-    );
+    const stats = this.getEffectiveWeaponStats(this.activeWeapon);
     if (this.reloading || wState.ammo >= stats.magSize) return;
     this.reloading = true;
     this.reloadElapsed = 0;
@@ -3153,11 +4752,7 @@ export class IronLineEngine {
       this.reloadElapsed += dt;
       if (this.reloadElapsed >= this.reloadTotal) {
         const wState = this.weapons[this.activeWeapon];
-        wState.ammo = getWeaponStats(
-          this.activeWeapon,
-          wState.level,
-          this.crew.ordnanceAboard
-        ).magSize;
+        wState.ammo = this.getEffectiveWeaponStats(this.activeWeapon).magSize;
         this.reloading = false;
         this.reloadElapsed = 0;
         soundEngine.playReload();
@@ -3174,7 +4769,7 @@ export class IronLineEngine {
   private fireActiveWeapon() {
     const id = this.activeWeapon;
     const wState = this.weapons[id];
-    const stats = getWeaponStats(id, wState.level, this.crew.ordnanceAboard);
+    const stats = this.getEffectiveWeaponStats(id);
 
     if (wState.ammo <= 0) {
       this.startReload();
@@ -3450,13 +5045,13 @@ export class IronLineEngine {
       this.siegeCooldown = Math.max(0, this.siegeCooldown - dt);
       const sx = this.trainX + 48;
       const sy = 0;
-      const range = 740 + siegeLvl * 55;
+      const range = 740 + siegeLvl * 28;
       const target = this.findPriorityFlakTarget(sx, sy, range);
       if (target) {
         const desired = Math.atan2(target.y - sy, target.x - sx);
         this.siegeAngle = lerpAngle(this.siegeAngle, desired, dt * 6);
         if (this.siegeCooldown <= 0 && Math.abs(angleDiff(this.siegeAngle, desired)) < 0.35) {
-          this.siegeCooldown = Math.max(1.35, 3.6 - siegeLvl * 0.44);
+          this.siegeCooldown = Math.max(0.62, 3.3 - siegeLvl * 0.12);
           this.siegeFlash = 1;
           this.shakeMag = Math.max(this.shakeMag, 4.5);
           this.projectiles.push({
@@ -3474,8 +5069,133 @@ export class IronLineEngine {
             damage: Math.round((105 + siegeLvl * 48) * dmgMult),
             pierceLeft: 1,
             hitIds: new Set<number>(),
-            explosiveRadius: 125 + siegeLvl * 18,
+            explosiveRadius: 125 + siegeLvl * 8,
             knockback: 360,
+          });
+          soundEngine.playWeaponFire('launcher');
+        }
+      }
+    }
+
+    // 4. Twin Roof Rotary Gatling Bunkers (high-RPM shredded lead storm!)
+    const gatLvl = this.upgrades.gatlingBunker;
+    if (gatLvl > 0) {
+      this.gatlingCooldown = Math.max(0, this.gatlingCooldown - dt);
+      const gx = this.trainX - 22;
+      const target = this.findNearestZombie(gx, 0, 560 + gatLvl * 16, 'top');
+      if (target) {
+        const desired = Math.atan2(target.y, target.x - gx);
+        this.gatlingAngle = lerpAngle(this.gatlingAngle, desired, dt * 15);
+        if (this.gatlingCooldown <= 0 && Math.abs(angleDiff(this.gatlingAngle, desired)) < 0.4) {
+          this.gatlingCooldown = Math.max(0.055, 0.22 - gatLvl * 0.007);
+          this.gatlingFlash = 1;
+          const coreMult = 1 + this.forgedBuffs.overclockCores * 0.08;
+          for (const gy of [-17, 17]) {
+            const a = this.gatlingAngle + (Math.random() - 0.5) * 0.1;
+            this.projectiles.push({
+              x: gx + Math.cos(a) * 18,
+              y: gy + Math.sin(a) * 18,
+              vx: Math.cos(a) * 1080,
+              vy: Math.sin(a) * 1080,
+              fromEnemy: false,
+              color: '#FFE084',
+              radius: 2.4,
+              isExplosive: false,
+              isPiercing: gatLvl >= 8,
+              isFlak: false,
+              life: 0.72,
+              damage: Math.round((14 + gatLvl * 7.5) * dmgMult * coreMult),
+              pierceLeft: gatLvl >= 16 ? 3 : gatLvl >= 8 ? 2 : 1,
+              hitIds: new Set<number>(),
+              explosiveRadius: 0,
+              knockback: 45,
+            });
+          }
+          soundEngine.playTurretShot(false);
+        }
+      }
+    }
+
+    // 5. Spinal Magnetic Railgun Cannon (instant hyper-velocity piercing beam!)
+    const railLvl = this.upgrades.railgunCannon;
+    if (railLvl > 0) {
+      this.railgunCooldown = Math.max(0, this.railgunCooldown - dt);
+      const rx = this.trainX + 6;
+      const ry = 0;
+      const range = 920 + railLvl * 26;
+      const target = this.findPriorityFlakTarget(rx, ry, range);
+      if (target) {
+        const desired = Math.atan2(target.y - ry, target.x - rx);
+        this.railgunAngle = lerpAngle(this.railgunAngle, desired, dt * 8);
+        if (this.railgunCooldown <= 0 && Math.abs(angleDiff(this.railgunAngle, desired)) < 0.22) {
+          this.railgunCooldown = Math.max(1.1, 3.6 - railLvl * 0.1);
+          this.railgunFlash = 1;
+          this.shakeMag = Math.max(this.shakeMag, 6.5);
+          const beamLen = range;
+          const x1 = rx + Math.cos(this.railgunAngle) * 28;
+          const y1 = ry + Math.sin(this.railgunAngle) * 28;
+          const x2 = x1 + Math.cos(this.railgunAngle) * beamLen;
+          const y2 = y1 + Math.sin(this.railgunAngle) * beamLen;
+          this.railgunBeam = { x1, y1, x2, y2, alpha: 1 };
+
+          const dxB = x2 - x1;
+          const dyB = y2 - y1;
+          const lenSq = dxB * dxB + dyB * dyB || 1;
+          const coreMult = 1 + this.forgedBuffs.overclockCores * 0.08;
+          const railDmg = Math.round((180 + railLvl * 62) * dmgMult * coreMult);
+          for (let zi = this.zombies.length - 1; zi >= 0; zi--) {
+            const z = this.zombies[zi];
+            const t = Math.max(
+              0,
+              Math.min(1, ((z.x - x1) * dxB + (z.y - y1) * dyB) / lenSq)
+            );
+            const px = x1 + t * dxB;
+            const py = y1 + t * dyB;
+            if (Math.hypot(z.x - px, z.y - py) <= z.radius + 20) {
+              this.damageZombie(z, railDmg, '#78E8FF', 'RAIL!');
+            }
+          }
+          soundEngine.playWeaponFire('rifle');
+        }
+      }
+    }
+
+    // 6. Side Salvo Rocket Pods (multi-rocket explosive barrages!)
+    const rocketLvl = this.upgrades.rocketBattery;
+    if (rocketLvl > 0) {
+      this.rocketCooldown = Math.max(0, this.rocketCooldown - dt);
+      if (this.rocketCooldown <= 0 && this.zombies.length > 0) {
+        const range = 760 + rocketLvl * 24;
+        const targets = this.zombies
+          .filter((z) => Math.hypot(z.x - this.trainX, z.y) <= range)
+          .slice(0, Math.min(7, 2 + Math.floor(rocketLvl / 4)));
+        if (targets.length > 0) {
+          this.rocketCooldown = Math.max(1.25, 4.2 - rocketLvl * 0.12);
+          this.rocketFlash = 1;
+          const coreMult = 1 + this.forgedBuffs.overclockCores * 0.08;
+          const rocketDmg = Math.round((68 + rocketLvl * 30) * dmgMult * coreMult);
+          targets.forEach((t, idx) => {
+            const podY = idx % 2 === 0 ? -34 : 34;
+            const sx = this.trainX - 40;
+            const a = Math.atan2(t.y - podY, t.x - sx);
+            this.projectiles.push({
+              x: sx,
+              y: podY,
+              vx: Math.cos(a) * 680,
+              vy: Math.sin(a) * 680,
+              fromEnemy: false,
+              color: '#FF7A38',
+              radius: 5.2,
+              isExplosive: true,
+              isPiercing: false,
+              isFlak: false,
+              life: 1.5,
+              damage: rocketDmg,
+              pierceLeft: 1,
+              hitIds: new Set<number>(),
+              explosiveRadius: 85 + rocketLvl * 4,
+              knockback: 260,
+            });
           });
           soundEngine.playWeaponFire('launcher');
         }
@@ -4172,10 +5892,34 @@ export class IronLineEngine {
             hittingFront && this.upgrades.ramPlow > 0 ? 'RAM!' : undefined
           );
 
+          // Voltaic Shockwave Bumper triggers kinetic electric AoE burst on front ram!
+          if (
+            hittingFront &&
+            this.upgrades.shockBumper > 0 &&
+            this.shockwaveCooldown <= 0
+          ) {
+            const shockLvl = this.upgrades.shockBumper;
+            this.shockwaveCooldown = Math.max(0.55, 1.8 - shockLvl * 0.05);
+            this.shockwaveTimer = 0.45;
+            const shockR = 135 + shockLvl * 9;
+            const shockDmg = 60 + shockLvl * 30;
+            const bx = this.trainX + 86;
+            for (let sz = this.zombies.length - 1; sz >= 0; sz--) {
+              const oz = this.zombies[sz];
+              const dS = Math.hypot(oz.x - bx, oz.y);
+              if (dS <= shockR + oz.radius) {
+                const aS = Math.atan2(oz.y, oz.x - bx || 1);
+                oz.knockVx += Math.cos(aS) * (340 + shockLvl * 20);
+                oz.knockVy += Math.sin(aS) * (240 + shockLvl * 14);
+                this.damageZombie(oz, shockDmg, '#78E8FF', 'SHOCK!');
+              }
+            }
+          }
+
           if (z.attackCooldown <= 0) {
             z.attackCooldown = 0.65;
             const reduction = hittingFront
-              ? Math.min(0.9, this.upgrades.ramPlow * 0.18)
+              ? Math.min(0.92, this.upgrades.ramPlow * 0.14)
               : 0;
             const selfDmg = Math.max(1, Math.round(z.damage * 0.45 * (1 - reduction)));
             this.damageTrain(selfDmg);
@@ -4302,6 +6046,8 @@ export class IronLineEngine {
   }
 
   private updateCoins(dt: number) {
+    const magnetRange = 300 + this.upgrades.freightBooster * 24;
+    const coinMult = 1 + this.upgrades.freightBooster * 0.06;
     for (let i = this.coinsList.length - 1; i >= 0; i--) {
       const c = this.coinsList[i];
       c.age += dt;
@@ -4309,8 +6055,8 @@ export class IronLineEngine {
       const dy = -c.y;
       const dist = Math.hypot(dx, dy);
 
-      if (dist < 300 || c.age > 0.6) {
-        const pull = 360 + c.age * 460;
+      if (dist < magnetRange || c.age > 0.6) {
+        const pull = 360 + c.age * 460 + this.upgrades.freightBooster * 18;
         const nx = dx / (dist || 1);
         const ny = dy / (dist || 1);
         c.x += nx * pull * dt;
@@ -4318,13 +6064,14 @@ export class IronLineEngine {
       }
 
       if (dist < 48) {
-        this.coins += c.value;
+        const gained = Math.max(1, Math.round(c.value * coinMult));
+        this.coins += gained;
         this.coinsList.splice(i, 1);
         soundEngine.playCoinPickup();
         this.spawnFloatingText(
           this.trainX + (Math.random() - 0.5) * 40,
           -34,
-          `+${c.value}`,
+          `+${gained}`,
           '#F7C95C',
           0.95
         );
@@ -4444,11 +6191,7 @@ export class IronLineEngine {
 
   public getHudSnapshot(): HudSnapshot {
     const activeWState = this.weapons[this.activeWeapon];
-    const stats = getWeaponStats(
-      this.activeWeapon,
-      activeWState.level,
-      this.crew.ordnanceAboard
-    );
+    const stats = this.getEffectiveWeaponStats(this.activeWeapon);
     const boss = this.zombies.find((z) => z.kind === 'boss');
     const nearby = this.getNearbyLocation();
     const waveZombiesRemaining =
@@ -4478,6 +6221,21 @@ export class IronLineEngine {
     const maxPx = this.getMaxForwardSpeed();
     const speedKmh = Math.round((this.trainVx / maxPx) * maxKmh);
 
+    const dayProgress = Math.min(1, this.dayElapsed / DAY_DURATION_SECONDS);
+    const dayCycle = evaluateDayCycle(dayProgress);
+    const paperComplete = TRADING_TOWN_IDS.every((id) =>
+      this.collectedPaperTowns.includes(id)
+    );
+    const activeObjective = computeActiveObjective({
+      collectedPaperCount: this.collectedPaperTowns.length,
+      totalPaperCount: TRADING_TOWN_IDS.length,
+      tools: this.tools,
+      resources: this.resources,
+      foundries: this.foundries,
+      totalSmeltedCount: this.totalSmeltedCount,
+      totalMoldedCount: this.totalMoldedCount,
+    });
+
     return {
       hp: Math.ceil(this.hp),
       maxHp: this.maxHp,
@@ -4485,7 +6243,12 @@ export class IronLineEngine {
       score: this.score,
       kills: this.kills,
       day: this.day,
-      dayProgress: Math.min(1, this.dayElapsed / DAY_DURATION_SECONDS),
+      dayProgress,
+      dayPhase: dayCycle.phase,
+      timeOfDayLabel: dayCycle.phaseLabel,
+      clockText: dayCycle.clockText,
+      trainLightsOn: this.trainLightsOn,
+      trainLightsManual: this.trainLightsManual,
       distanceMeters: Math.floor(this.totalDistancePx / PIXELS_PER_METER),
       trainPositionMeters: Math.floor(wrapMeters(this.trainX / PIXELS_PER_METER)),
       wave: this.wave,
@@ -4499,8 +6262,9 @@ export class IronLineEngine {
       regionLabel: this.getRegionLabel(),
       locomotiveId: this.locomotiveId,
       ownedLocomotives: [...this.ownedLocomotives],
-      maxTrainUpgradeLevel: 4 + LOCOMOTIVES[this.locomotiveId].extraUpgradeLevels,
-      maxCargoCapacity: LOCOMOTIVES[this.locomotiveId].cargoCapacity,
+      maxTrainUpgradeLevel:
+        BASE_MAX_TRAIN_UPGRADE_LEVEL + LOCOMOTIVES[this.locomotiveId].extraUpgradeLevels,
+      maxCargoCapacity: this.getCargoCapacity(),
       maxSpeedKmh: maxKmh,
       crew: { ...this.crew },
       warehouses: clonedWarehouses,
@@ -4555,9 +6319,18 @@ export class IronLineEngine {
       raidOutcome: this.raidOutcome,
       raidCoinsReward: this.raidCoinsReward,
       collectedPaperTowns: [...this.collectedPaperTowns],
-      paperComplete: TRADING_TOWN_IDS.every((id) =>
-        this.collectedPaperTowns.includes(id)
-      ),
+      paperComplete,
+      resources: { ...this.resources },
+      tools: { ...this.tools },
+      foundries: this.foundries.map((f) => ({ ...f })),
+      forgedBuffs: { ...this.forgedBuffs },
+      totalSmeltedCount: this.totalSmeltedCount,
+      totalMoldedCount: this.totalMoldedCount,
+      exploreToolMode: this.exploreToolMode,
+      forestAlliesNames: this.crewAllies.map((a) => a.name),
+      forestKills: this.forestKills,
+      forestAxeFound: this.tools.axeLevel > 0,
+      activeObjective,
     };
   }
 
