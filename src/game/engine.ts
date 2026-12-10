@@ -39,10 +39,18 @@ import {
   createEmptyForgedBuffs,
   createEmptyResources,
   createInitialFoundries,
+  createInitialOceanQuest,
+  formatResourceCost,
   FOUNDRY_BUILD_TIERS,
   FOUNDRY_RECIPES,
+  getOceanSegmentCost,
   hasResources,
   MOLD_PRODUCTS,
+  OCEAN_RETURN_LOOP_SECTION_COST,
+  OCEAN_RETURN_LOOP_SECTIONS,
+  OCEAN_SEGMENT_METERS,
+  OCEAN_START_PIER_METERS,
+  OCEAN_TOTAL_METERS,
   PICKAXE_TIERS,
   spendResources,
 } from './crafting';
@@ -92,6 +100,7 @@ import type {
   MapLocationDefinition,
   MoldProductId,
   NpcId,
+  OceanQuestState,
   PlayerWeaponState,
   PlayMode,
   ResourcesState,
@@ -142,6 +151,7 @@ interface CrewAllyEntity extends RenderCrewAlly {
 }
 
 const HIGH_SCORE_KEY = 'iron_line_e2_highscore_v1';
+const OCEAN_PIXELS_PER_METER = 2.5;
 
 export class IronLineEngine {
   public gameState: GameState = 'TITLE_MENU';
@@ -297,6 +307,12 @@ export class IronLineEngine {
   private forgedBuffs: ForgedBuffsState = createEmptyForgedBuffs();
   private totalSmeltedCount = 0;
   private totalMoldedCount = 0;
+
+  // 30,000m Northern Ocean Railroad, Cure Island & Return Loop Endgame
+  private oceanQuest: OceanQuestState = createInitialOceanQuest();
+  private savedValleyTrainX = 0;
+  private oceanZombieSpawnTimer = 2.6;
+  private oceanPrompt: string | null = null;
 
   // On-foot Town Exploration, Warehouse Raid, Millbrook Forest & HopeTown Foundry Yard
   private playMode: PlayMode = 'TRAIN';
@@ -542,6 +558,10 @@ export class IronLineEngine {
     this.floatingTexts = [];
     this.lightningArcs = [];
     this.playMode = 'TRAIN';
+    this.oceanQuest = createInitialOceanQuest();
+    this.savedValleyTrainX = 0;
+    this.oceanZombieSpawnTimer = 2.6;
+    this.oceanPrompt = null;
     this.exploreLocationId = null;
     this.townLayout = null;
     this.raidLayout = null;
@@ -601,7 +621,7 @@ export class IronLineEngine {
       version: 2,
       savedAt: new Date().toISOString(),
       slotLabel,
-      trainX: this.trainX,
+      trainX: this.playMode === 'OCEAN_LINE' ? this.savedValleyTrainX : this.trainX,
       hp: Math.ceil(this.hp),
       maxHp: this.maxHp,
       coins: this.coins,
@@ -644,6 +664,7 @@ export class IronLineEngine {
       forgedBuffs: { ...this.forgedBuffs },
       totalSmeltedCount: this.totalSmeltedCount,
       totalMoldedCount: this.totalMoldedCount,
+      oceanQuest: { ...this.oceanQuest },
     };
   }
 
@@ -713,6 +734,25 @@ export class IronLineEngine {
     };
     this.totalSmeltedCount = Math.max(0, data.totalSmeltedCount ?? 0);
     this.totalMoldedCount = Math.max(0, data.totalMoldedCount ?? 0);
+    this.oceanQuest = {
+      trackBuiltMeters: Math.max(
+        OCEAN_START_PIER_METERS,
+        Math.min(
+          OCEAN_TOTAL_METERS,
+          data.oceanQuest?.trackBuiltMeters ?? OCEAN_START_PIER_METERS
+        )
+      ),
+      cureClaimed: Boolean(data.oceanQuest?.cureClaimed),
+      returnLoopBuilt: Math.max(
+        0,
+        Math.min(
+          OCEAN_RETURN_LOOP_SECTIONS,
+          data.oceanQuest?.returnLoopBuilt ?? 0
+        )
+      ),
+      cureDelivered: Boolean(data.oceanQuest?.cureDelivered),
+      gameWon: Boolean(data.oceanQuest?.gameWon),
+    };
 
     this.trainX = Number.isFinite(data.trainX) ? data.trainX : 0;
     this.trainVx = 0;
@@ -897,7 +937,7 @@ export class IronLineEngine {
     this.trainLightsOn = !this.trainLightsOn;
     soundEngine.playReload();
     const label =
-      this.playMode === 'TRAIN'
+      this.playMode === 'TRAIN' || this.playMode === 'OCEAN_LINE'
         ? this.trainLightsOn
           ? 'Locomotive Headlamps ON'
           : 'Locomotive Headlamps OFF'
@@ -925,7 +965,10 @@ export class IronLineEngine {
       this.trainLightsManual = false;
       if (this.trainLightsOn !== shouldAutoLight) {
         this.trainLightsOn = shouldAutoLight;
-        if (shouldAutoLight && this.playMode === 'TRAIN') {
+        if (
+          shouldAutoLight &&
+          (this.playMode === 'TRAIN' || this.playMode === 'OCEAN_LINE')
+        ) {
           this.showBanner(
             'Nightfall · Locomotive headlamps switched ON (Press L to toggle)',
             2.8
@@ -1025,7 +1068,7 @@ export class IronLineEngine {
   }
 
   public openMap() {
-    if (this.playMode !== 'TRAIN') return;
+    if (this.playMode !== 'TRAIN' && this.playMode !== 'OCEAN_LINE') return;
     if (this.gameState === 'MAP') {
       this.setGameState('PLAYING');
       return;
@@ -1622,6 +1665,412 @@ export class IronLineEngine {
     this.emitHud();
   }
 
+  public enterOceanLine(): boolean {
+    if (this.playMode === 'OCEAN_LINE') return true;
+    const nearby = this.getNearbyLocation();
+    if (this.playMode === 'TRAIN' && (!nearby || nearby.id !== 'pinecrest_town')) {
+      this.showBanner(
+        'Drive to Pinecrest Depot (12,880 m) to launch onto the Northern Ocean Railroad',
+        3.0
+      );
+      this.emitHud();
+      return false;
+    }
+
+    this.savedValleyTrainX = LOCATIONS.pinecrest_town.worldX;
+    this.playMode = 'OCEAN_LINE';
+    this.exploreLocationId = null;
+    this.townLayout = null;
+    this.raidLayout = null;
+    this.forestLayout = null;
+    this.foundryLayout = null;
+    this.activeDialogue = null;
+    this.explorePrompt = null;
+
+    // Position locomotive near the active railhead so resupply runs feel snappy
+    const builtPx = this.oceanQuest.trackBuiltMeters * OCEAN_PIXELS_PER_METER;
+    this.trainX =
+      this.oceanQuest.trackBuiltMeters <= OCEAN_START_PIER_METERS
+        ? 220
+        : Math.max(
+            220,
+            Math.min(builtPx - 210, OCEAN_TOTAL_METERS * OCEAN_PIXELS_PER_METER - 120)
+          );
+    this.trainVx = 0;
+    this.cameraX = this.trainX + 115;
+    this.zombies = [];
+    this.projectiles = [];
+    this.obstacles = [];
+    this.coinsList = [];
+    this.decals = [];
+    this.oceanZombieSpawnTimer = 3.0;
+    this.oceanPrompt = null;
+    this.keys.clear();
+    this.mouseDown = false;
+
+    this.setGameState('PLAYING');
+    soundEngine.playSteamWhistleBlast();
+    const msg =
+      this.oceanQuest.trackBuiltMeters >= OCEAN_TOTAL_METERS
+        ? 'Northern Ocean Causeway · Full 30,000 m line open to Horizon Bio-Sanctuary Island!'
+        : `Northern Ocean Causeway · ${this.oceanQuest.trackBuiltMeters.toLocaleString()} / ${OCEAN_TOTAL_METERS.toLocaleString()} m built · Drive to Railhead & press E to lay track`;
+    this.showBanner(msg, 4.2);
+    this.emitHud();
+    return true;
+  }
+
+  public returnToPinecrestFromOcean() {
+    if (this.playMode !== 'OCEAN_LINE') return;
+    this.playMode = 'TRAIN';
+    this.trainX = this.savedValleyTrainX || LOCATIONS.pinecrest_town.worldX;
+    this.trainVx = 0;
+    this.cameraX = this.trainX + 100;
+    this.zombies = [];
+    this.projectiles = [];
+    this.coinsList = [];
+    this.decals = [];
+    this.oceanPrompt = null;
+    this.keys.clear();
+    this.mouseDown = false;
+    if (this.wavePhase === 'COOLDOWN') {
+      this.waveCooldownTimer = Math.max(this.waveCooldownTimer, 45);
+    }
+
+    if (
+      this.oceanQuest.cureClaimed &&
+      this.oceanQuest.returnLoopBuilt >= OCEAN_RETURN_LOOP_SECTIONS &&
+      !this.oceanQuest.cureDelivered
+    ) {
+      this.waypointLocationId = 'hopetown';
+      this.showBanner(
+        'Looped back to Pinecrest Depot with the Zombie Virus Cure! Drive to HopeTown (7,480 m) to deliver it!',
+        4.6
+      );
+    } else {
+      this.showBanner(
+        'Returned to Pinecrest Depot · Resupply timber, stone & ingots anytime (ocean tracks saved)',
+        3.2
+      );
+    }
+    soundEngine.playSteamWhistleBlast();
+    this.setGameState('PLAYING');
+    this.autosave('Ocean Line · Pinecrest');
+    this.emitHud();
+  }
+
+  public layOceanTrack(count = 1): boolean {
+    if (this.playMode !== 'OCEAN_LINE') return false;
+    if (this.oceanQuest.trackBuiltMeters >= OCEAN_TOTAL_METERS) {
+      this.showBanner(
+        'All 30,000 m of Ocean Track are built! Drive onto Cure Sanctuary Island!',
+        2.6
+      );
+      this.emitHud();
+      return false;
+    }
+
+    const trainMeters = Math.max(0, this.trainX / OCEAN_PIXELS_PER_METER);
+    if (this.oceanQuest.trackBuiltMeters - trainMeters > 950) {
+      this.showBanner(
+        `Drive north to the Railhead (${this.oceanQuest.trackBuiltMeters.toLocaleString()} m) to lay more track`,
+        2.6
+      );
+      this.emitHud();
+      return false;
+    }
+
+    let segmentsLaid = 0;
+    for (let i = 0; i < count; i++) {
+      if (this.oceanQuest.trackBuiltMeters >= OCEAN_TOTAL_METERS) break;
+      const segCost = getOceanSegmentCost(this.oceanQuest.trackBuiltMeters);
+      if (
+        !hasResources(this.resources, segCost.resources) ||
+        this.coins < segCost.coinCost
+      ) {
+        break;
+      }
+      spendResources(this.resources, segCost.resources);
+      this.coins -= segCost.coinCost;
+      this.oceanQuest.trackBuiltMeters = Math.min(
+        OCEAN_TOTAL_METERS,
+        this.oceanQuest.trackBuiltMeters + OCEAN_SEGMENT_METERS
+      );
+      this.score += 350;
+      segmentsLaid += 1;
+    }
+
+    if (segmentsLaid === 0) {
+      const nextCost = getOceanSegmentCost(this.oceanQuest.trackBuiltMeters);
+      this.showBanner(
+        `Need ${formatResourceCost(nextCost.resources, nextCost.coinCost)} for next 1,000 m (${nextCost.zoneName})`,
+        3.2
+      );
+      this.emitHud();
+      return false;
+    }
+
+    const builtPx = this.oceanQuest.trackBuiltMeters * OCEAN_PIXELS_PER_METER;
+    for (let k = 0; k < 24; k++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 65 + Math.random() * 190;
+      this.particles.push({
+        x: Math.min(builtPx, this.trainX + 180),
+        y: (Math.random() - 0.5) * 60,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        size: 5,
+        endSize: 1.2,
+        color: k % 3 === 0 ? '#9BE5FF' : '#F5BE49',
+        alpha: 0.95,
+        life: 0.45 + Math.random() * 0.25,
+        maxLife: 0.7,
+        kind: 'spark',
+        rot: 0,
+        vrot: 0,
+      });
+    }
+    this.spawnFloatingText(
+      this.trainX + 110,
+      -68,
+      `+${(segmentsLaid * OCEAN_SEGMENT_METERS).toLocaleString()} m TRACK LAID`,
+      '#6BE694',
+      1.25
+    );
+    this.saveHighScore();
+
+    if (this.oceanQuest.trackBuiltMeters >= OCEAN_TOTAL_METERS) {
+      soundEngine.playSteamWhistleBlast();
+      soundEngine.playUpgrade();
+      this.showBanner(
+        '30,000 m Ocean Railroad COMPLETE! Drive onto Horizon Bio-Sanctuary Island and claim the Cure!',
+        4.8
+      );
+    } else {
+      soundEngine.playUpgrade();
+      this.showBanner(
+        `Laid +${(segmentsLaid * OCEAN_SEGMENT_METERS).toLocaleString()} m of ocean viaduct (${this.oceanQuest.trackBuiltMeters.toLocaleString()} / 30,000 m)`,
+        2.6
+      );
+    }
+
+    this.autosave(`Ocean Track ${this.oceanQuest.trackBuiltMeters}m`);
+    this.emitHud();
+    return true;
+  }
+
+  public claimOceanCure(): boolean {
+    if (this.playMode !== 'OCEAN_LINE') return false;
+    if (this.oceanQuest.trackBuiltMeters < OCEAN_TOTAL_METERS) return false;
+    if (this.oceanQuest.cureClaimed) return false;
+    const trainMeters = this.trainX / OCEAN_PIXELS_PER_METER;
+    if (trainMeters < OCEAN_TOTAL_METERS - 950) {
+      this.showBanner(
+        'Drive all the way to Horizon Bio-Sanctuary Island (30,000 m) to claim the Cure',
+        2.8
+      );
+      this.emitHud();
+      return false;
+    }
+
+    this.oceanQuest.cureClaimed = true;
+    this.score += 2500;
+    this.saveHighScore();
+    soundEngine.playSteamWhistleBlast();
+    soundEngine.playUpgrade();
+
+    for (let k = 0; k < 36; k++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 70 + Math.random() * 220;
+      this.particles.push({
+        x: this.trainX - 80,
+        y: 0,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        size: 6,
+        endSize: 1.5,
+        color: k % 2 === 0 ? '#6BE694' : '#D2FFE2',
+        alpha: 0.95,
+        life: 0.55 + Math.random() * 0.35,
+        maxLife: 0.9,
+        kind: 'spark',
+        rot: 0,
+        vrot: 0,
+      });
+    }
+    this.spawnFloatingText(
+      this.trainX,
+      -76,
+      'ZOMBIE VIRUS CURE SECURED!',
+      '#6BE694',
+      1.35
+    );
+    this.showBanner(
+      'Zombie Virus Cure coupled to your train! Build all 6 Return Loop sections around Sanctuary Island to loop back to Pinecrest!',
+      5.0
+    );
+    this.autosave('Cure Secured · 30,000m');
+    this.emitHud();
+    return true;
+  }
+
+  public buildOceanReturnLoopSection(count = 1): boolean {
+    if (this.playMode !== 'OCEAN_LINE') return false;
+    if (!this.oceanQuest.cureClaimed) {
+      this.showBanner('Claim the Zombie Virus Cure first before building the Return Loop', 2.6);
+      this.emitHud();
+      return false;
+    }
+    if (this.oceanQuest.returnLoopBuilt >= OCEAN_RETURN_LOOP_SECTIONS) {
+      return false;
+    }
+    const trainMeters = this.trainX / OCEAN_PIXELS_PER_METER;
+    if (trainMeters < OCEAN_TOTAL_METERS - 950) {
+      this.showBanner(
+        'Drive to Sanctuary Island (30,000 m) to construct the Return Loop viaduct',
+        2.8
+      );
+      this.emitHud();
+      return false;
+    }
+
+    let built = 0;
+    for (let i = 0; i < count; i++) {
+      if (this.oceanQuest.returnLoopBuilt >= OCEAN_RETURN_LOOP_SECTIONS) break;
+      if (!hasResources(this.resources, OCEAN_RETURN_LOOP_SECTION_COST)) break;
+      spendResources(this.resources, OCEAN_RETURN_LOOP_SECTION_COST);
+      this.oceanQuest.returnLoopBuilt += 1;
+      this.score += 500;
+      built += 1;
+    }
+
+    if (built === 0) {
+      this.showBanner(
+        `Need ${formatResourceCost(OCEAN_RETURN_LOOP_SECTION_COST)} per Return Loop section`,
+        3.2
+      );
+      this.emitHud();
+      return false;
+    }
+
+    this.saveHighScore();
+    for (let k = 0; k < 24; k++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 65 + Math.random() * 195;
+      this.particles.push({
+        x: OCEAN_TOTAL_METERS * OCEAN_PIXELS_PER_METER + 160,
+        y: 72,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        size: 5.5,
+        endSize: 1.4,
+        color: k % 2 === 0 ? '#6BE694' : '#F5BE49',
+        alpha: 0.95,
+        life: 0.5 + Math.random() * 0.25,
+        maxLife: 0.75,
+        kind: 'spark',
+        rot: 0,
+        vrot: 0,
+      });
+    }
+    this.spawnFloatingText(
+      this.trainX + 60,
+      -68,
+      `RETURN LOOP ${this.oceanQuest.returnLoopBuilt}/${OCEAN_RETURN_LOOP_SECTIONS}`,
+      '#9BE5FF',
+      1.25
+    );
+
+    if (this.oceanQuest.returnLoopBuilt >= OCEAN_RETURN_LOOP_SECTIONS) {
+      soundEngine.playSteamWhistleBlast();
+      soundEngine.playUpgrade();
+      this.showBanner(
+        'Return Loop COMPLETE! Press [E] or click "Take Return Loop to Pinecrest" to carry the Cure back to HopeTown!',
+        5.0
+      );
+    } else {
+      soundEngine.playUpgrade();
+      this.showBanner(
+        `Built Return Loop section (${this.oceanQuest.returnLoopBuilt}/${OCEAN_RETURN_LOOP_SECTIONS})`,
+        2.5
+      );
+    }
+
+    this.autosave(
+      `Return Loop ${this.oceanQuest.returnLoopBuilt}/${OCEAN_RETURN_LOOP_SECTIONS}`
+    );
+    this.emitHud();
+    return true;
+  }
+
+  public deliverCureToHopeTown(): boolean {
+    if (
+      !this.oceanQuest.cureClaimed ||
+      this.oceanQuest.returnLoopBuilt < OCEAN_RETURN_LOOP_SECTIONS ||
+      this.oceanQuest.cureDelivered
+    ) {
+      return false;
+    }
+
+    this.oceanQuest.cureDelivered = true;
+    this.oceanQuest.gameWon = true;
+    this.hopeTownDefenseLevel = 3;
+    this.hp = this.maxHp;
+    this.coins += 5000;
+    this.score += 15000;
+    this.waypointLocationId = null;
+    this.saveHighScore();
+    this.autosave('Victory · HopeTown Cured');
+    soundEngine.playSteamWhistleBlast();
+    soundEngine.playUpgrade();
+    this.setGameState('VICTORY');
+    return true;
+  }
+
+  public continueAfterVictory() {
+    if (this.gameState !== 'VICTORY') return;
+    this.setGameState('PLAYING');
+    this.showBanner(
+      'HopeTown Cured! Freeplay Sandbox unlocked — continue exploring, upgrading & running the Northern Ocean Line!',
+      4.5
+    );
+    this.emitHud();
+  }
+
+  private interactInOceanLine() {
+    if (this.gameState !== 'PLAYING') return;
+    const trainMeters = Math.max(0, this.trainX / OCEAN_PIXELS_PER_METER);
+    if (trainMeters >= OCEAN_TOTAL_METERS - 950 && this.oceanQuest.trackBuiltMeters >= OCEAN_TOTAL_METERS) {
+      if (!this.oceanQuest.cureClaimed) {
+        this.claimOceanCure();
+        return;
+      }
+      if (this.oceanQuest.returnLoopBuilt < OCEAN_RETURN_LOOP_SECTIONS) {
+        this.buildOceanReturnLoopSection(1);
+        return;
+      }
+      this.returnToPinecrestFromOcean();
+      return;
+    }
+    if (trainMeters <= 320) {
+      this.returnToPinecrestFromOcean();
+      return;
+    }
+    if (
+      this.oceanQuest.trackBuiltMeters < OCEAN_TOTAL_METERS &&
+      this.oceanQuest.trackBuiltMeters - trainMeters <= 950
+    ) {
+      this.layOceanTrack(1);
+      return;
+    }
+    this.showBanner(
+      this.oceanQuest.trackBuiltMeters < OCEAN_TOTAL_METERS
+        ? `Drive north to the Railhead (${this.oceanQuest.trackBuiltMeters.toLocaleString()} m) to lay track, or return to Pinecrest Pier (0 m)`
+        : 'Drive north to Horizon Bio-Sanctuary Island (30,000 m) or return south to Pinecrest Pier (0 m)',
+      2.8
+    );
+    this.emitHud();
+  }
+
   public closeDialogue() {
     this.activeDialogue = null;
     this.emitHud();
@@ -2047,6 +2496,10 @@ export class IronLineEngine {
   }
 
   public openInteract() {
+    if (this.playMode === 'OCEAN_LINE') {
+      this.interactInOceanLine();
+      return;
+    }
     if (this.playMode !== 'TRAIN') {
       this.interactInExploration();
       return;
@@ -2613,7 +3066,11 @@ export class IronLineEngine {
   }
 
   public handleKeyDown(code: string) {
-    if (this.gameState === 'TITLE_MENU' || this.gameState === 'GAME_OVER') {
+    if (
+      this.gameState === 'TITLE_MENU' ||
+      this.gameState === 'GAME_OVER' ||
+      this.gameState === 'VICTORY'
+    ) {
       return;
     }
     if (code === 'Escape' || code === 'KeyP') {
@@ -2670,7 +3127,10 @@ export class IronLineEngine {
       this.startReload();
     } else if (code === 'KeyL') {
       this.toggleTrainLights();
-    } else if (code === 'Space' && this.playMode === 'TRAIN') {
+    } else if (
+      code === 'Space' &&
+      (this.playMode === 'TRAIN' || this.playMode === 'OCEAN_LINE')
+    ) {
       this.triggerSteamBlast();
     } else if (code === 'Digit1') {
       this.exploreToolMode = 'weapon';
@@ -2876,7 +3336,7 @@ export class IronLineEngine {
     const dt = Math.min(0.05, Math.max(0.001, rawDt));
 
     if (this.gameState === 'PLAYING') {
-      if (this.playMode === 'TRAIN') {
+      if (this.playMode === 'TRAIN' || this.playMode === 'OCEAN_LINE') {
         this.updateSimulation(dt);
       } else {
         this.updateExplorationSimulation(dt);
@@ -2895,7 +3355,7 @@ export class IronLineEngine {
     const shakeY =
       this.shakeMag > 0.2 ? (Math.random() - 0.5) * this.shakeMag * 2 : 0;
 
-    if (this.playMode !== 'TRAIN') {
+    if (this.playMode !== 'TRAIN' && this.playMode !== 'OCEAN_LINE') {
       const exploreZoom = 0.92;
       renderExplorationScene(ctx, {
         mode: this.playMode,
@@ -3037,12 +3497,23 @@ export class IronLineEngine {
       angleOffset: rv.angleOffset,
     }));
 
+    const isOceanLine = this.playMode === 'OCEAN_LINE';
     const cargoCars = this.activeCargo.map((c) => ({
       id: c.id,
       goodsName: c.goodsName,
       destinationName: LOCATIONS[c.destinationId]?.name ?? 'Town',
       fromHopeTown: c.fromHopeTown,
+      isCureCar: false,
     }));
+    if (this.oceanQuest.cureClaimed && !this.oceanQuest.cureDelivered) {
+      cargoCars.unshift({
+        id: 'zombie_cure_car',
+        goodsName: 'Zombie Virus Cure',
+        destinationName: 'HopeTown',
+        fromHopeTown: false,
+        isCureCar: true,
+      });
+    }
 
     const renderState: RenderState = {
       width: this.viewportW,
@@ -3052,11 +3523,11 @@ export class IronLineEngine {
       cameraY: 0,
       shakeX,
       shakeY,
-      groundTint: closestLoc.groundTint,
-      dustTint: closestLoc.dustTint,
+      groundTint: isOceanLine ? '#14537A' : closestLoc.groundTint,
+      dustTint: isOceanLine ? '#104468' : closestLoc.dustTint,
       loopCircumferenceMeters: LOOP_CIRCUMFERENCE_METERS,
-      landmarks,
-      rivers,
+      landmarks: isOceanLine ? [] : landmarks,
+      rivers: isOceanLine ? [] : rivers,
       lightningArcs: this.lightningArcs,
       time: this.time,
       dayProgress: this.dayElapsed / DAY_DURATION_SECONDS,
@@ -3101,7 +3572,7 @@ export class IronLineEngine {
       zombies: this.zombies,
       projectiles: this.projectiles,
       coins: this.coinsList,
-      obstacles: this.obstacles,
+      obstacles: isOceanLine ? [] : this.obstacles,
       particles: this.particles,
       decals: this.decals,
       floatingTexts: this.floatingTexts,
@@ -3112,6 +3583,16 @@ export class IronLineEngine {
         ? Math.min(1, this.reloadElapsed / this.reloadTotal)
         : 0,
       showReticle: this.gameState === 'PLAYING',
+      oceanMode: isOceanLine
+        ? {
+            totalMeters: OCEAN_TOTAL_METERS,
+            builtMeters: this.oceanQuest.trackBuiltMeters,
+            pixelsPerMeter: OCEAN_PIXELS_PER_METER,
+            cureClaimed: this.oceanQuest.cureClaimed,
+            returnLoopBuilt: this.oceanQuest.returnLoopBuilt,
+            returnLoopTarget: OCEAN_RETURN_LOOP_SECTIONS,
+          }
+        : undefined,
     };
 
     renderGameScene(ctx, renderState);
@@ -3196,13 +3677,21 @@ export class IronLineEngine {
       }
     }
 
-    this.updateTrainMovement(dt);
+    if (this.playMode === 'OCEAN_LINE') {
+      this.updateOceanMovement(dt);
+    } else {
+      this.updateTrainMovement(dt);
+    }
     this.updateChimneySmoke(dt);
     this.updatePlayerWeapon(dt);
     this.updateAutoTurrets(dt);
     this.updateDreadnoughtSystems(dt);
-    this.updateSpawning(dt);
-    this.updateObstacles();
+    if (this.playMode === 'OCEAN_LINE') {
+      this.updateOceanSpawning(dt);
+    } else {
+      this.updateSpawning(dt);
+      this.updateObstacles();
+    }
     this.updateProjectiles(dt);
     this.updateZombies(dt);
     this.updateCoins(dt);
@@ -4692,6 +5181,145 @@ export class IronLineEngine {
     this.cameraX += (targetCamX - this.cameraX) * Math.min(1, dt * 4.5);
   }
 
+  private updateOceanMovement(dt: number) {
+    const forward =
+      this.keys.has('KeyD') ||
+      this.keys.has('ArrowRight') ||
+      this.keys.has('KeyW') ||
+      this.keys.has('ArrowUp');
+    const reverse =
+      this.keys.has('KeyA') ||
+      this.keys.has('ArrowLeft') ||
+      this.keys.has('KeyS') ||
+      this.keys.has('ArrowDown');
+
+    // Open-ocean express cruise multiplier so covering 30,000 m feels brisk and thrilling
+    const oceanSpeedMult = 1.85;
+    const maxFwd = this.getMaxForwardSpeed() * oceanSpeedMult;
+    const maxRev = this.getMaxReverseSpeed() * oceanSpeedMult;
+    const accel = (620 + this.upgrades.steamBoiler * 115) * (this.locomotiveId === 'caledonian_812' ? 1.5 : 1);
+    const brakeForce = 920 + this.upgrades.steamBoiler * 110;
+
+    if (forward && !reverse) {
+      this.trainVx = Math.min(maxFwd, this.trainVx + accel * dt);
+    } else if (reverse && !forward) {
+      if (this.trainVx > 16) {
+        this.trainVx = Math.max(0, this.trainVx - brakeForce * dt);
+      } else {
+        this.trainVx = Math.max(-maxRev, this.trainVx - accel * 0.9 * dt);
+      }
+    } else {
+      const drag = 135;
+      if (Math.abs(this.trainVx) < drag * dt) {
+        this.trainVx = 0;
+      } else {
+        this.trainVx -= Math.sign(this.trainVx) * drag * dt;
+      }
+    }
+
+    this.throttle =
+      this.trainVx >= 0 ? this.trainVx / maxFwd : this.trainVx / maxRev;
+
+    const minX = 110;
+    const builtPx = this.oceanQuest.trackBuiltMeters * OCEAN_PIXELS_PER_METER;
+    const maxX =
+      this.oceanQuest.trackBuiltMeters >= OCEAN_TOTAL_METERS
+        ? OCEAN_TOTAL_METERS * OCEAN_PIXELS_PER_METER + 125
+        : Math.max(minX, builtPx - 58);
+
+    const prevX = this.trainX;
+    this.trainX = Math.max(minX, Math.min(maxX, this.trainX + this.trainVx * dt));
+    if ((this.trainX <= minX && this.trainVx < 0) || (this.trainX >= maxX && this.trainVx > 0)) {
+      this.trainVx = 0;
+    }
+
+    const stepX = this.trainX - prevX;
+    this.totalDistancePx += Math.abs(stepX);
+    this.wheelPhase += stepX * 0.045;
+    if (Math.abs(this.trainVx) > 30) {
+      this.chugAccum += Math.abs(stepX);
+      if (this.chugAccum >= 84) {
+        this.chugAccum -= 84;
+        soundEngine.playChug(Math.min(1, Math.abs(this.trainVx) / maxFwd));
+      }
+    }
+
+    const leadOffset = Math.max(
+      -90,
+      Math.min(250, 120 + (this.trainVx / maxFwd) * 115)
+    );
+    const targetCamX = this.trainX + leadOffset;
+    this.cameraX += (targetCamX - this.cameraX) * Math.min(1, dt * 5.2);
+
+    // Update live contextual prompt for HUD
+    const trainMeters = Math.max(0, this.trainX / OCEAN_PIXELS_PER_METER);
+    if (
+      this.oceanQuest.trackBuiltMeters >= OCEAN_TOTAL_METERS &&
+      trainMeters >= OCEAN_TOTAL_METERS - 950
+    ) {
+      if (!this.oceanQuest.cureClaimed) {
+        this.oceanPrompt = 'Press E · Claim Zombie Virus Cure at Horizon Bio-Sanctuary';
+      } else if (this.oceanQuest.returnLoopBuilt < OCEAN_RETURN_LOOP_SECTIONS) {
+        this.oceanPrompt = `Press E · Build Return Loop Section (${this.oceanQuest.returnLoopBuilt}/${OCEAN_RETURN_LOOP_SECTIONS})`;
+      } else {
+        this.oceanPrompt = 'Press E · Take Completed Return Loop Back to Pinecrest Depot';
+      }
+    } else if (trainMeters <= 320) {
+      this.oceanPrompt = 'Press E · Return to Pinecrest Depot';
+    } else if (
+      this.oceanQuest.trackBuiltMeters < OCEAN_TOTAL_METERS &&
+      this.oceanQuest.trackBuiltMeters - trainMeters <= 950
+    ) {
+      const seg = getOceanSegmentCost(this.oceanQuest.trackBuiltMeters);
+      this.oceanPrompt = `Press E · Lay +1,000 m Ocean Track (${formatResourceCost(seg.resources, seg.coinCost)})`;
+    } else {
+      this.oceanPrompt = null;
+    }
+  }
+
+  private updateOceanSpawning(dt: number) {
+    // Keep ocean combat exciting without overwhelming construction
+    if (this.zombies.length >= 14) return;
+    this.oceanZombieSpawnTimer -= dt;
+    if (this.oceanZombieSpawnTimer > 0) return;
+
+    const trainMeters = Math.max(0, this.trainX / OCEAN_PIXELS_PER_METER);
+    const zoneFactor = trainMeters > 20000 ? 0.8 : trainMeters > 10000 ? 0.95 : 1.15;
+    this.oceanZombieSpawnTimer = (2.2 + Math.random() * 1.4) * zoneFactor;
+
+    const kind = this.pickZombieKind();
+    this.spawnZombie(kind);
+    // Reposition newly spawned sea-climber just off the flanks of the ocean viaduct
+    const z = this.zombies[this.zombies.length - 1];
+    if (z) {
+      const side = Math.random() < 0.5 ? -1 : 1;
+      z.x = Math.max(
+        180,
+        Math.min(
+          this.oceanQuest.trackBuiltMeters * OCEAN_PIXELS_PER_METER,
+          this.trainX + (Math.random() - 0.3) * 580
+        )
+      );
+      z.y = side * (115 + Math.random() * 145);
+      // Water splash ring where zombie climbs onto the bridge
+      this.particles.push({
+        x: z.x,
+        y: z.y,
+        vx: 0,
+        vy: 0,
+        size: 10,
+        endSize: 34,
+        color: '#BCEFFF',
+        alpha: 0.72,
+        life: 0.45,
+        maxLife: 0.45,
+        kind: 'ring',
+        rot: 0,
+        vrot: 0,
+      });
+    }
+  }
+
   private updateChimneySmoke(dt: number) {
     const speedRatio = Math.min(1, Math.abs(this.trainVx) / 280);
     const rate = 0.09 - speedRatio * 0.055;
@@ -5981,7 +6609,9 @@ export class IronLineEngine {
         this.zombies.splice(idx, 1);
       }
       this.kills += 1;
-      this.waveKills += 1;
+      if (this.playMode === 'TRAIN') {
+        this.waveKills += 1;
+      }
       this.score += z.coinValue * 10;
       this.saveHighScore();
       this.addDecal(z.x, z.y, z.radius * 1.15, 'ichor');
@@ -6234,7 +6864,37 @@ export class IronLineEngine {
       foundries: this.foundries,
       totalSmeltedCount: this.totalSmeltedCount,
       totalMoldedCount: this.totalMoldedCount,
+      oceanQuest: this.oceanQuest,
     });
+
+    const oceanTrainMeters =
+      this.playMode === 'OCEAN_LINE'
+        ? Math.max(
+            0,
+            Math.min(
+              OCEAN_TOTAL_METERS,
+              Math.round(this.trainX / OCEAN_PIXELS_PER_METER)
+            )
+          )
+        : 0;
+    const nextOceanSeg = getOceanSegmentCost(this.oceanQuest.trackBuiltMeters);
+    const canLayOceanTrack =
+      this.playMode === 'OCEAN_LINE' &&
+      this.oceanQuest.trackBuiltMeters < OCEAN_TOTAL_METERS &&
+      this.oceanQuest.trackBuiltMeters - oceanTrainMeters <= 950 &&
+      hasResources(this.resources, nextOceanSeg.resources) &&
+      this.coins >= nextOceanSeg.coinCost;
+    const canClaimOceanCure =
+      this.playMode === 'OCEAN_LINE' &&
+      this.oceanQuest.trackBuiltMeters >= OCEAN_TOTAL_METERS &&
+      !this.oceanQuest.cureClaimed &&
+      oceanTrainMeters >= OCEAN_TOTAL_METERS - 950;
+    const canBuildReturnLoop =
+      this.playMode === 'OCEAN_LINE' &&
+      this.oceanQuest.cureClaimed &&
+      this.oceanQuest.returnLoopBuilt < OCEAN_RETURN_LOOP_SECTIONS &&
+      oceanTrainMeters >= OCEAN_TOTAL_METERS - 950 &&
+      hasResources(this.resources, OCEAN_RETURN_LOOP_SECTION_COST);
 
     return {
       hp: Math.ceil(this.hp),
@@ -6331,6 +6991,19 @@ export class IronLineEngine {
       forestKills: this.forestKills,
       forestAxeFound: this.tools.axeLevel > 0,
       activeObjective,
+      oceanQuest: { ...this.oceanQuest },
+      oceanTrainMeters,
+      oceanTotalMeters: OCEAN_TOTAL_METERS,
+      oceanReturnLoopTarget: OCEAN_RETURN_LOOP_SECTIONS,
+      oceanPrompt: this.oceanPrompt,
+      canLayOceanTrack,
+      canClaimOceanCure,
+      canBuildReturnLoop,
+      oceanNextSegmentCostText: formatResourceCost(
+        nextOceanSeg.resources,
+        nextOceanSeg.coinCost
+      ),
+      oceanLoopSectionCostText: formatResourceCost(OCEAN_RETURN_LOOP_SECTION_COST),
     };
   }
 

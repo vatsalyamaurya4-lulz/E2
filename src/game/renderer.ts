@@ -45,6 +45,7 @@ export interface RenderCargoCar {
   goodsName: string;
   destinationName: string;
   fromHopeTown?: boolean;
+  isCureCar?: boolean;
 }
 
 export interface RenderLightningArc {
@@ -174,6 +175,15 @@ export interface RenderDecal {
   seed: number;
 }
 
+export interface RenderOceanMode {
+  totalMeters: number;
+  builtMeters: number;
+  pixelsPerMeter: number;
+  cureClaimed: boolean;
+  returnLoopBuilt: number;
+  returnLoopTarget: number;
+}
+
 export interface RenderState {
   width: number;
   height: number;
@@ -203,6 +213,7 @@ export interface RenderState {
   reloading: boolean;
   reloadProgress: number;
   showReticle: boolean;
+  oceanMode?: RenderOceanMode;
 }
 
 // Deterministic pseudo-random helper for persistent wasteland props
@@ -234,17 +245,30 @@ export function renderGameScene(
   const viewTop = state.cameraY - halfWorldH;
   const viewBottom = state.cameraY + halfWorldH;
 
-  drawWastelandGround(ctx, viewLeft, viewRight, viewTop, viewBottom, state.dustTint);
-  drawLevelCrossings(ctx, viewLeft, viewRight, viewTop, viewBottom, state.landmarks, state.rivers);
-  drawRivers(ctx, state.rivers, viewLeft, viewRight, viewTop, viewBottom, state.time);
-  drawRailwayTrack(ctx, viewLeft, viewRight);
-  drawRailwayBridges(ctx, state.rivers, viewLeft, viewRight);
-  drawMileposts(ctx, viewLeft, viewRight, state.loopCircumferenceMeters, state.rivers);
-  drawDecals(ctx, state.decals, viewLeft, viewRight);
-  drawTelegraphLine(ctx, viewLeft, viewRight, state.rivers);
-  drawWastelandProps(ctx, viewLeft, viewRight, state.landmarks, state.rivers);
-  for (const lm of state.landmarks) {
-    drawLocationLandmark(ctx, lm, state.time, viewLeft, viewRight);
+  if (state.oceanMode) {
+    drawOceanWorld(
+      ctx,
+      state.oceanMode,
+      viewLeft,
+      viewRight,
+      viewTop,
+      viewBottom,
+      state.time
+    );
+    drawDecals(ctx, state.decals, viewLeft, viewRight);
+  } else {
+    drawWastelandGround(ctx, viewLeft, viewRight, viewTop, viewBottom, state.dustTint);
+    drawLevelCrossings(ctx, viewLeft, viewRight, viewTop, viewBottom, state.landmarks, state.rivers);
+    drawRivers(ctx, state.rivers, viewLeft, viewRight, viewTop, viewBottom, state.time);
+    drawRailwayTrack(ctx, viewLeft, viewRight);
+    drawRailwayBridges(ctx, state.rivers, viewLeft, viewRight);
+    drawMileposts(ctx, viewLeft, viewRight, state.loopCircumferenceMeters, state.rivers);
+    drawDecals(ctx, state.decals, viewLeft, viewRight);
+    drawTelegraphLine(ctx, viewLeft, viewRight, state.rivers);
+    drawWastelandProps(ctx, viewLeft, viewRight, state.landmarks, state.rivers);
+    for (const lm of state.landmarks) {
+      drawLocationLandmark(ctx, lm, state.time, viewLeft, viewRight);
+    }
   }
   drawObstacles(ctx, state.obstacles);
   drawCoins(ctx, state.coins, state.time);
@@ -1516,7 +1540,38 @@ function drawCargoCar(
   }
 
   const nameLower = car.goodsName.toLowerCase();
-  if (car.fromHopeTown || nameLower.includes('relief') || nameLower.includes('medical') || nameLower.includes('herb')) {
+  if (car.isCureCar) {
+    // Glowing Emerald Cryo-Cure Containment Tank Car
+    ctx.fillStyle = '#1E2D2A';
+    roundRect(ctx, -44, -23, 88, 46, 6);
+    ctx.fill();
+    ctx.strokeStyle = '#6BE694';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    // Pressurized glass cryo cylinder with luminous emerald vaccine serum
+    const serumGrad = ctx.createLinearGradient(0, -17, 0, 17);
+    serumGrad.addColorStop(0, '#A8FFD0');
+    serumGrad.addColorStop(0.45, '#3BE68A');
+    serumGrad.addColorStop(1, '#148554');
+    ctx.fillStyle = serumGrad;
+    roundRect(ctx, -34, -15, 68, 30, 12);
+    ctx.fill();
+
+    // Specular glass highlight + brass containment ribs
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+    roundRect(ctx, -28, -11, 56, 5, 2.5);
+    ctx.fill();
+    ctx.fillStyle = '#D4A84F';
+    for (const rx of [-22, 0, 22]) {
+      ctx.fillRect(rx - 2.5, -18, 5, 36);
+    }
+
+    // Center white medical cross emblem
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(-7, -2.5, 14, 5);
+    ctx.fillRect(-2.5, -7, 5, 14);
+  } else if (car.fromHopeTown || nameLower.includes('relief') || nameLower.includes('medical') || nameLower.includes('herb')) {
     // HopeTown / Medical Relief Wagon — white/teal strapped relief crates with green cross
     for (const cx of [-26, 6]) {
       ctx.fillStyle = '#D2D6D0';
@@ -3700,8 +3755,29 @@ function drawDayNightAtmosphereAndLights(
         }
       }
 
-      // --- TOWN, STATION, HOPETOWN, TRAINYARD & WAREHOUSE LANTERNS ---
-      if (cycle.nightFactor > 0.1) {
+      // --- TOWN, STATION, HOPETOWN, TRAINYARD, WAREHOUSE & OCEAN CAUSEWAY LANTERNS ---
+      if (state.oceanMode) {
+        const om = state.oceanMode;
+        const builtX = om.builtMeters * om.pixelsPerMeter;
+        const islandX = om.totalMeters * om.pixelsPerMeter;
+        // Bridge deck lanterns every 500 px up to builtX
+        const firstLamp = Math.max(0, Math.floor(viewLeft / 500) * 500);
+        const lastLamp = Math.min(builtX, viewRight + 200);
+        for (let lx = firstLamp; lx <= lastLamp; lx += 500) {
+          punchRadialLight(lctx, lx, -64, 10, 165, 0.85 * flicker);
+          punchRadialLight(lctx, lx, 64, 10, 165, 0.85 * flicker);
+        }
+        // Railhead construction floodlight
+        if (builtX >= viewLeft - 400 && builtX <= viewRight + 400) {
+          punchRadialLight(lctx, builtX, 0, 24, 280, 0.92 * flicker);
+        }
+        // Cure Sanctuary Island Lighthouse & Cryo Vault
+        if (islandX >= viewLeft - 900 && islandX <= viewRight + 900) {
+          const beamAngle = time * 0.65;
+          punchConeLight(lctx, islandX + 260, -210, beamAngle, 720, 0.24, 0.95);
+          punchRadialLight(lctx, islandX + 180, 0, 40, 420, 0.95);
+        }
+      } else if (cycle.nightFactor > 0.1) {
         const lanternPower = Math.min(1, cycle.nightFactor * 1.15);
         for (const lm of state.landmarks) {
           if (lm.x + 420 < viewLeft || lm.x - 420 > viewRight) continue;
@@ -3877,4 +3953,561 @@ function drawDayNightAtmosphereAndLights(
   ctx.fillStyle = rimGrad;
   ctx.fillRect(0, 0, width, height);
 }
+
+function drawOceanWorld(
+  ctx: CanvasRenderingContext2D,
+  ocean: RenderOceanMode,
+  viewLeft: number,
+  viewRight: number,
+  viewTop: number,
+  viewBottom: number,
+  time: number
+) {
+  const {
+    totalMeters,
+    builtMeters,
+    pixelsPerMeter,
+    cureClaimed,
+    returnLoopBuilt,
+    returnLoopTarget,
+  } = ocean;
+  const builtX = builtMeters * pixelsPerMeter;
+  const islandX = totalMeters * pixelsPerMeter;
+  const centerX = (viewLeft + viewRight) * 0.5;
+  const progress = Math.max(0, Math.min(1, centerX / Math.max(1, islandX)));
+
+  // 1. Depth-blended ocean water color across 0 -> 30,000 m
+  const waterColor =
+    progress < 0.25
+      ? '#1A6E8C'
+      : progress < 0.65
+        ? '#14537A'
+        : progress < 0.9
+          ? '#104468'
+          : '#166F7B';
+  const deepWaveColor =
+    progress < 0.25
+      ? '#145A75'
+      : progress < 0.65
+        ? '#0E3F60'
+        : progress < 0.9
+          ? '#0B3352'
+          : '#115863';
+
+  ctx.fillStyle = waterColor;
+  ctx.fillRect(viewLeft - 60, viewTop - 60, viewRight - viewLeft + 120, viewBottom - viewTop + 120);
+
+  // Subtle horizontal ocean swell bands
+  ctx.fillStyle = deepWaveColor;
+  const swellSpacing = 120;
+  const startY = Math.floor(viewTop / swellSpacing) * swellSpacing;
+  for (let sy = startY; sy <= viewBottom + swellSpacing; sy += swellSpacing) {
+    const waveShift = Math.sin(time * 0.8 + sy * 0.01) * 26;
+    ctx.fillRect(viewLeft - 40, sy + waveShift * 0.25, viewRight - viewLeft + 80, 44);
+  }
+
+  // Animated sparkling wave crests & foam streaks
+  const cellX = 220;
+  const cellY = 160;
+  const cStartX = Math.floor(viewLeft / cellX) - 1;
+  const cEndX = Math.ceil(viewRight / cellX) + 1;
+  const cStartY = Math.floor(viewTop / cellY) - 1;
+  const cEndY = Math.ceil(viewBottom / cellY) + 1;
+  ctx.lineCap = 'round';
+  for (let cx = cStartX; cx <= cEndX; cx++) {
+    for (let cy = cStartY; cy <= cEndY; cy++) {
+      const seed = cx * 37.13 + cy * 91.7;
+      const h1 = hash2d(seed);
+      const h2 = hash2d(seed + 19.4);
+      const wx = cx * cellX + h1 * cellX + Math.sin(time * 1.15 + seed) * 22;
+      const wy = cy * cellY + h2 * cellY + Math.cos(time * 0.85 + seed) * 7;
+      const wLen = 28 + h1 * 34;
+
+      ctx.strokeStyle = 'rgba(182, 236, 255, 0.22)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(wx - wLen * 0.5, wy);
+      ctx.quadraticCurveTo(wx, wy - 4.5, wx + wLen * 0.5, wy);
+      ctx.stroke();
+
+      // Occasional floating red/green channel buoy far from track
+      if (h1 > 0.94 && Math.abs(wy) > 195 && wx > 450 && wx < islandX - 600) {
+        const bob = Math.sin(time * 2.4 + seed) * 2.5;
+        ctx.fillStyle = 'rgba(220, 248, 255, 0.25)';
+        ctx.beginPath();
+        ctx.arc(wx, wy + bob, 11, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = wy < 0 ? '#D94A38' : '#2FA86B';
+        ctx.beginPath();
+        ctx.arc(wx, wy + bob, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#FFF3C4';
+        ctx.beginPath();
+        ctx.arc(wx, wy + bob, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // 2. Pinecrest North Coastal Pier (x <= 240)
+  if (viewLeft < 520) {
+    // Coastal shallows foam ring
+    ctx.fillStyle = 'rgba(174, 240, 245, 0.26)';
+    ctx.beginPath();
+    ctx.ellipse(-80, 0, 390, 620, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sandy beach & rocky pine headland
+    ctx.fillStyle = '#C9B487';
+    ctx.beginPath();
+    ctx.ellipse(-110, 0, 340, 560, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#4B7D3F';
+    ctx.beginPath();
+    ctx.ellipse(-155, 0, 305, 520, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Coastal pine trees framing the pier
+    const coastalPines = [
+      [-140, -230, 34], [-60, -175, 28], [-190, -125, 32],
+      [-120, 185, 34], [-40, 225, 28], [-210, 140, 30],
+    ];
+    for (const [px, py, pr] of coastalPines) {
+      ctx.fillStyle = 'rgba(12, 26, 12, 0.38)';
+      ctx.beginPath();
+      ctx.arc(px + 5, py + 6, pr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#2B5B2C';
+      ctx.beginPath();
+      ctx.arc(px, py, pr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#3C7A3D';
+      ctx.beginPath();
+      ctx.arc(px - 4, py - 4, pr * 0.62, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Timber departure quay & gantry banner
+    ctx.fillStyle = '#6E553C';
+    ctx.fillRect(-260, -110, 440, 220);
+    ctx.strokeStyle = '#3E2E1E';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(-260, -110, 440, 220);
+
+    // Depot signboard above tracks
+    ctx.fillStyle = 'rgba(18, 22, 26, 0.9)';
+    roundRect(ctx, -110, -162, 290, 36, 5);
+    ctx.fill();
+    ctx.strokeStyle = '#E89020';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    ctx.font = '700 13px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#F5BE49';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('PINECREST NORTH PIER · 0 m', 35, -144);
+  }
+
+  // 3. Blueprint Ghost Track Ahead of Active Railhead (when unfinished)
+  if (builtMeters < totalMeters) {
+    const ghostStart = Math.max(builtX + 18, viewLeft - 40);
+    const ghostEnd = Math.min(islandX - 240, viewRight + 40);
+    if (ghostEnd > ghostStart) {
+      ctx.save();
+      ctx.setLineDash([18, 16]);
+      ctx.strokeStyle = 'rgba(155, 229, 255, 0.42)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(ghostStart, -26);
+      ctx.lineTo(ghostEnd, -26);
+      ctx.moveTo(ghostStart, 26);
+      ctx.lineTo(ghostEnd, 26);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Floating guide buoys marking northern heading
+      const buoyStep = 450;
+      const bStart = Math.ceil(ghostStart / buoyStep) * buoyStep;
+      for (let bx = bStart; bx <= ghostEnd; bx += buoyStep) {
+        const pulse = 0.55 + Math.sin(time * 4 + bx * 0.01) * 0.35;
+        ctx.fillStyle = `rgba(155, 229, 255, ${pulse})`;
+        ctx.beginPath();
+        ctx.arc(bx, 0, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  // 4. Built Ocean Causeway Viaduct (x = -260 .. builtX)
+  const deckStart = Math.max(-260, viewLeft - 80);
+  const deckEnd = Math.min(builtX, viewRight + 80);
+  if (deckEnd > deckStart) {
+    // Concrete piers + animated white water foam collars every 180 px
+    const pierStep = 180;
+    const pStart = Math.max(180, Math.floor(deckStart / pierStep) * pierStep);
+    for (let px = pStart; px <= deckEnd; px += pierStep) {
+      const foamR = 14 + Math.sin(time * 2.6 + px * 0.03) * 2.5;
+      for (const py of [-60, 60]) {
+        ctx.fillStyle = 'rgba(216, 246, 255, 0.32)';
+        ctx.beginPath();
+        ctx.ellipse(px, py, foamR + 8, foamR * 0.72, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#56626B';
+        ctx.beginPath();
+        ctx.arc(px, py, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#333C42';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    }
+
+    // Bridge shadow on water
+    ctx.fillStyle = 'rgba(6, 20, 34, 0.42)';
+    ctx.fillRect(deckStart, -56, deckEnd - deckStart, 122);
+
+    // Steel truss side decks & concrete viaduct roadbed
+    ctx.fillStyle = '#4A5259';
+    ctx.fillRect(deckStart, -58, deckEnd - deckStart, 116);
+    ctx.fillStyle = '#606970';
+    ctx.fillRect(deckStart, -46, deckEnd - deckStart, 92);
+
+    // Heavy iron side guardrails
+    ctx.fillStyle = '#2C3136';
+    ctx.fillRect(deckStart, -59, deckEnd - deckStart, 7);
+    ctx.fillRect(deckStart, 52, deckEnd - deckStart, 7);
+    ctx.fillStyle = '#C98C32';
+    ctx.fillRect(deckStart, -56, deckEnd - deckStart, 2);
+    ctx.fillRect(deckStart, 54, deckEnd - deckStart, 2);
+
+    // Timber railroad ties (sleepers)
+    const tieStep = 26;
+    const tStart = Math.floor(deckStart / tieStep) * tieStep;
+    ctx.fillStyle = '#4C3929';
+    for (let tx = tStart; tx <= deckEnd; tx += tieStep) {
+      ctx.fillRect(tx - 4.5, -36, 9, 72);
+    }
+
+    // Twin gleaming steel rails
+    ctx.fillStyle = '#23272B';
+    ctx.fillRect(deckStart, -29, deckEnd - deckStart, 6);
+    ctx.fillRect(deckStart, 23, deckEnd - deckStart, 6);
+    ctx.fillStyle = '#CBD6DF';
+    ctx.fillRect(deckStart, -27.5, deckEnd - deckStart, 2.8);
+    ctx.fillRect(deckStart, 24.5, deckEnd - deckStart, 2.8);
+
+    // Brass bridge lamps every 360 px
+    const lampStep = 360;
+    const lStart = Math.max(360, Math.floor(deckStart / lampStep) * lampStep);
+    for (let lx = lStart; lx <= deckEnd; lx += lampStep) {
+      for (const ly of [-56, 56]) {
+        ctx.fillStyle = '#25292E';
+        ctx.beginPath();
+        ctx.arc(lx, ly, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#FFE299';
+        ctx.beginPath();
+        ctx.arc(lx, ly, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Distance milepost signs every 1,000 m (2,500 px)
+    const milePx = 1000 * pixelsPerMeter;
+    const mStart = Math.max(milePx, Math.floor(deckStart / milePx) * milePx);
+    for (let mx = mStart; mx <= deckEnd; mx += milePx) {
+      const meters = Math.round(mx / pixelsPerMeter);
+      ctx.fillStyle = 'rgba(18, 22, 26, 0.88)';
+      roundRect(ctx, mx - 46, -98, 92, 24, 4);
+      ctx.fill();
+      ctx.strokeStyle = '#6BE694';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.font = '700 11px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#E8F7EE';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${meters.toLocaleString()} m`, mx, -86);
+    }
+  }
+
+  // 5. Active Construction Railhead (when unfinished)
+  if (builtMeters < totalMeters && builtX >= viewLeft - 220 && builtX <= viewRight + 220) {
+    ctx.save();
+    ctx.translate(builtX, 0);
+
+    // Red-and-white safety buffer stop
+    ctx.fillStyle = '#D94538';
+    ctx.fillRect(-10, -44, 14, 88);
+    ctx.fillStyle = '#F2EDE4';
+    for (let by = -36; by <= 28; by += 18) {
+      ctx.fillRect(-10, by, 14, 8);
+    }
+
+    // Steel track-laying crane arm & amber warning strobe
+    ctx.strokeStyle = '#D99426';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(-24, -56);
+    ctx.lineTo(36, -18);
+    ctx.moveTo(-24, 56);
+    ctx.lineTo(36, 18);
+    ctx.stroke();
+
+    const pulse = 0.55 + Math.sin(time * 8) * 0.4;
+    ctx.fillStyle = `rgba(255, 190, 72, ${pulse})`;
+    ctx.beginPath();
+    ctx.arc(0, -64, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFF4C8';
+    ctx.beginPath();
+    ctx.arc(0, -64, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Floating Railhead Banner
+    ctx.fillStyle = 'rgba(18, 22, 26, 0.92)';
+    roundRect(ctx, -108, -112, 216, 30, 5);
+    ctx.fill();
+    ctx.strokeStyle = '#F5BE49';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.font = '700 11px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#F5BE49';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`RAILHEAD · ${builtMeters.toLocaleString()} / ${totalMeters.toLocaleString()} m`, 0, -97);
+    ctx.restore();
+  }
+
+  // 6. Parallel Southbound Return Viaduct Track (y = +145) once Return Loop is built!
+  if (returnLoopBuilt > 0) {
+    const loopRatio = Math.min(1, returnLoopBuilt / Math.max(1, returnLoopTarget));
+    const returnStartX = Math.max(-180, islandX - loopRatio * islandX);
+    const segLeft = Math.max(returnStartX, viewLeft - 80);
+    const segRight = Math.min(islandX + 60, viewRight + 80);
+    if (segRight > segLeft) {
+      ctx.fillStyle = 'rgba(6, 20, 34, 0.38)';
+      ctx.fillRect(segLeft, 102, segRight - segLeft, 94);
+      ctx.fillStyle = '#3F5254';
+      ctx.fillRect(segLeft, 106, segRight - segLeft, 78);
+      ctx.fillStyle = '#536A6C';
+      ctx.fillRect(segLeft, 114, segRight - segLeft, 62);
+
+      // Emerald safety stripe on return viaduct
+      ctx.fillStyle = '#5CE092';
+      ctx.fillRect(segLeft, 108, segRight - segLeft, 3);
+      ctx.fillRect(segLeft, 179, segRight - segLeft, 3);
+
+      // Ties + gleaming rails at y = 145
+      const tStart = Math.floor(segLeft / 28) * 28;
+      ctx.fillStyle = '#4A392B';
+      for (let tx = tStart; tx <= segRight; tx += 28) {
+        ctx.fillRect(tx - 4, 118, 8, 54);
+      }
+      ctx.fillStyle = '#CBD6DF';
+      ctx.fillRect(segLeft, 124, segRight - segLeft, 3);
+      ctx.fillRect(segLeft, 163, segRight - segLeft, 3);
+    }
+  }
+
+  // 7. Horizon Bio-Sanctuary Island (Cure Island at x = islandX = 75,000 px)
+  if (viewRight > islandX - 720 && viewLeft < islandX + 950) {
+    ctx.save();
+    ctx.translate(islandX, 0);
+
+    // Emerald lagoon shoal halo
+    ctx.fillStyle = 'rgba(110, 240, 212, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(160, 0, 560, 490, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Golden beach shore
+    ctx.fillStyle = '#DEC896';
+    ctx.beginPath();
+    ctx.ellipse(165, 0, 480, 415, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Lush emerald island terrain
+    ctx.fillStyle = '#458A4E';
+    ctx.beginPath();
+    ctx.ellipse(175, 0, 430, 360, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Island arrival rail siding extending onto island
+    ctx.fillStyle = '#5C656C';
+    ctx.fillRect(-160, -48, 340, 96);
+    ctx.fillStyle = '#4C3929';
+    for (let tx = -150; tx <= 165; tx += 26) {
+      ctx.fillRect(tx - 4, -34, 8, 68);
+    }
+    ctx.fillStyle = '#CBD6DF';
+    ctx.fillRect(-160, -27, 335, 3);
+    ctx.fillRect(-160, 24, 335, 3);
+
+    // 6-Section Sweeping 180-degree Horseshoe Return Loop around the eastern rim of Cure Island
+    const loopCenterX = 165;
+    const loopCenterY = 72.5;
+    const loopRadius = 72.5;
+    const totalSections = Math.max(1, returnLoopTarget);
+
+    // Blueprint dashed arc for unbuilt sections
+    ctx.save();
+    ctx.setLineDash([12, 12]);
+    ctx.strokeStyle = 'rgba(155, 229, 255, 0.5)';
+    ctx.lineWidth = 18;
+    ctx.beginPath();
+    ctx.arc(loopCenterX, loopCenterY, loopRadius, -Math.PI / 2, Math.PI / 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Solid built viaduct sections
+    for (let s = 0; s < Math.min(returnLoopBuilt, totalSections); s++) {
+      const a0 = -Math.PI / 2 + (s / totalSections) * Math.PI;
+      const a1 = -Math.PI / 2 + ((s + 1) / totalSections) * Math.PI;
+      ctx.strokeStyle = '#4D6163';
+      ctx.lineWidth = 44;
+      ctx.beginPath();
+      ctx.arc(loopCenterX, loopCenterY, loopRadius, a0, a1);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#6BE694';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(loopCenterX, loopCenterY, loopRadius + 20, a0, a1);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#D7E2EA';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(loopCenterX, loopCenterY, loopRadius - 12, a0, a1);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(loopCenterX, loopCenterY, loopRadius + 12, a0, a1);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Island pine trees
+    const islandPines = [
+      [350, -210, 32], [430, -140, 28], [390, 210, 34],
+      [270, 250, 28], [-60, -220, 26], [80, 245, 30],
+    ];
+    for (const [px, py, pr] of islandPines) {
+      ctx.fillStyle = 'rgba(12, 30, 18, 0.38)';
+      ctx.beginPath();
+      ctx.arc(px + 5, py + 6, pr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#266135';
+      ctx.beginPath();
+      ctx.arc(px, py, pr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#3B8A4E';
+      ctx.beginPath();
+      ctx.arc(px - 4, py - 4, pr * 0.62, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Horizon Bio-Sanctuary Research Dome (top-north of station)
+    ctx.fillStyle = 'rgba(10, 24, 18, 0.45)';
+    ctx.beginPath();
+    ctx.arc(175, -168, 86, 0, Math.PI * 2);
+    ctx.fill();
+
+    const domeGrad = ctx.createRadialGradient(152, -192, 10, 170, -174, 84);
+    domeGrad.addColorStop(0, '#FFFFFF');
+    domeGrad.addColorStop(0.55, '#D7E9E6');
+    domeGrad.addColorStop(1, '#6C8B8A');
+    ctx.fillStyle = domeGrad;
+    ctx.beginPath();
+    ctx.arc(170, -174, 82, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#345856';
+    ctx.lineWidth = 3.5;
+    ctx.stroke();
+
+    // Cryo-Cure Vault Chamber inside Dome
+    const cureGlow = 0.55 + Math.sin(time * 4.5) * 0.25;
+    if (!cureClaimed) {
+      const aura = ctx.createRadialGradient(170, -174, 6, 170, -174, 52);
+      aura.addColorStop(0, `rgba(107, 255, 168, ${cureGlow})`);
+      aura.addColorStop(1, 'rgba(60, 220, 130, 0)');
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(170, -174, 52, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = cureClaimed ? '#3B4A4A' : '#28D97A';
+    ctx.beginPath();
+    ctx.arc(170, -174, 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#E8F7EE';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Medical cross on Bio-Dome
+    ctx.fillStyle = cureClaimed ? '#99B0AD' : '#FFFFFF';
+    ctx.fillRect(158, -178, 24, 8);
+    ctx.fillRect(166, -186, 8, 24);
+
+    // Tall Sanctuary Lighthouse (north-east cliff) with rotating beam
+    const lhX = 365;
+    const lhY = -125;
+    ctx.save();
+    ctx.translate(lhX, lhY);
+    const beamAngle = time * 0.9;
+    ctx.rotate(beamAngle);
+    const beamG = ctx.createLinearGradient(0, 0, 320, 0);
+    beamG.addColorStop(0, 'rgba(255, 248, 198, 0.36)');
+    beamG.addColorStop(1, 'rgba(255, 248, 198, 0)');
+    ctx.fillStyle = beamG;
+    ctx.beginPath();
+    ctx.moveTo(0, -10);
+    ctx.lineTo(320, -78);
+    ctx.lineTo(320, 78);
+    ctx.lineTo(0, 10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    ctx.fillStyle = '#F2EDE4';
+    ctx.beginPath();
+    ctx.arc(lhX, lhY, 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#C93A2B';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(lhX, lhY, 17, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#FFF6C4';
+    ctx.beginPath();
+    ctx.arc(lhX, lhY, 8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sanctuary Island Nameplate
+    ctx.fillStyle = 'rgba(14, 24, 22, 0.92)';
+    roundRect(ctx, 18, -296, 304, 34, 6);
+    ctx.fill();
+    ctx.strokeStyle = '#6BE694';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    ctx.font = '700 12px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#9BF5BC';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(
+      cureClaimed
+        ? `HORIZON CURE LAB · LOOP ${returnLoopBuilt}/${returnLoopTarget}`
+        : 'HORIZON BIO-SANCTUARY · 30,000 m',
+      170,
+      -279
+    );
+
+    ctx.restore();
+  }
+}
+
 

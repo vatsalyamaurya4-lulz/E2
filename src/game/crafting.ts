@@ -5,10 +5,61 @@ import type {
   FoundryUnitState,
   LocationId,
   MoldProductId,
+  OceanQuestState,
   ResourceId,
   ResourcesState,
   ToolState,
 } from './types';
+
+export const OCEAN_TOTAL_METERS = 30000;
+export const OCEAN_START_PIER_METERS = 600;
+export const OCEAN_SEGMENT_METERS = 1000;
+export const OCEAN_RETURN_LOOP_SECTIONS = 6;
+
+export function createInitialOceanQuest(): OceanQuestState {
+  return {
+    trackBuiltMeters: OCEAN_START_PIER_METERS,
+    cureClaimed: false,
+    returnLoopBuilt: 0,
+    cureDelivered: false,
+    gameWon: false,
+  };
+}
+
+export interface OceanTrackSegmentCost {
+  zoneName: string;
+  resources: Partial<ResourcesState>;
+  coinCost: number;
+}
+
+export function getOceanSegmentCost(builtMeters: number): OceanTrackSegmentCost {
+  if (builtMeters < 10000) {
+    return {
+      zoneName: 'Coastal Shallows (0–10,000 m)',
+      resources: { wood: 3, stone: 3, ironIngot: 1 },
+      coinCost: 0,
+    };
+  }
+  if (builtMeters < 20000) {
+    return {
+      zoneName: 'Deep Ocean Strait (10,000–20,000 m)',
+      resources: { wood: 4, stone: 3, ironIngot: 1, steelPlate: 1 },
+      coinCost: 0,
+    };
+  }
+  return {
+    zoneName: 'Abyssal Storm Crossing (20,000–30,000 m)',
+    resources: { wood: 4, stone: 4, steelPlate: 1, goldAlloy: 1 },
+    coinCost: 0,
+  };
+}
+
+export const OCEAN_RETURN_LOOP_SECTION_COST: Partial<ResourcesState> = {
+  wood: 4,
+  stone: 4,
+  ironIngot: 1,
+  steelPlate: 1,
+};
 
 export const RESOURCE_ORDER: ResourceId[] = [
   'wood',
@@ -518,6 +569,7 @@ export function computeActiveObjective(params: {
   foundries: FoundryUnitState[];
   totalSmeltedCount: number;
   totalMoldedCount: number;
+  oceanQuest: OceanQuestState;
 }): ActiveObjective {
   const {
     collectedPaperCount,
@@ -526,8 +578,52 @@ export function computeActiveObjective(params: {
     resources,
     foundries,
     totalSmeltedCount,
-    totalMoldedCount,
+    oceanQuest,
   } = params;
+
+  if (oceanQuest.gameWon || oceanQuest.cureDelivered) {
+    return {
+      stage: 'victory_sandbox',
+      title: 'HopeTown Cured · Valley Restored',
+      detail:
+        'You delivered the Zombie Virus Cure to HopeTown! Continue exploring, upgrading to Lv 25/26, and running the Northern Ocean Line.',
+      targetLocationId: null,
+      progressText: 'Victory Complete',
+    };
+  }
+
+  if (oceanQuest.cureClaimed && oceanQuest.returnLoopBuilt >= OCEAN_RETURN_LOOP_SECTIONS) {
+    return {
+      stage: 'deliver_cure',
+      title: 'Deliver the Cure to HopeTown Sanctuary',
+      detail:
+        'Take the completed Return Loop back to Pinecrest Depot, then drive the coupled Cure Tank Car to HopeTown (7,480 m) to win!',
+      targetLocationId: 'hopetown',
+      progressText: 'Cure Aboard -> HopeTown',
+    };
+  }
+
+  if (oceanQuest.cureClaimed) {
+    return {
+      stage: 'build_return_loop',
+      title: 'Build the Return Loop Back to Pinecrest',
+      detail:
+        'Construct all 6 steel turnaround viaduct sections around Cure Sanctuary Island (30,000 m) to loop your train back to Pinecrest.',
+      targetLocationId: 'pinecrest_town',
+      progressText: `${oceanQuest.returnLoopBuilt}/${OCEAN_RETURN_LOOP_SECTIONS} Loop Sections`,
+    };
+  }
+
+  if (oceanQuest.trackBuiltMeters >= OCEAN_TOTAL_METERS) {
+    return {
+      stage: 'claim_cure',
+      title: 'Claim the Cure at Sanctuary Island (30,000 m)',
+      detail:
+        'Drive north across your completed 30,000 m ocean railroad to Horizon Bio-Sanctuary Island and secure the Zombie Virus Cure.',
+      targetLocationId: 'pinecrest_town',
+      progressText: '30,000 m Built · Claim Cure',
+    };
+  }
 
   if (collectedPaperCount < totalPaperCount) {
     return {
@@ -545,7 +641,7 @@ export function computeActiveObjective(params: {
       stage: 'find_axe',
       title: "Find the Axe in Millbrook Forest",
       detail:
-        'Drive to Millbrook Crossing (1,560 m) and enter Millbrook Forest with your train crew to claim the Woodsman\'s Axe.',
+        "Drive to Millbrook Crossing (1,560 m) and enter Millbrook Forest with your train crew to claim the Woodsman's Axe.",
       targetLocationId: 'millbrook_town',
       progressText: 'Millbrook Forest',
     };
@@ -567,7 +663,7 @@ export function computeActiveObjective(params: {
       stage: 'craft_pickaxe',
       title: 'Craft a Wooden Pickaxe',
       detail:
-        'Open Workshop (B) -> Tools & Crafting to craft your Wooden Pickaxe (12 Wood) so you can mine Stone & Iron Ore.',
+        'Open Workshop (B) -> Tools & Materials to craft your Wooden Pickaxe (12 Wood) so you can mine Stone & Iron Ore.',
       targetLocationId: null,
       progressText: 'Workshop -> Tools',
     };
@@ -579,7 +675,7 @@ export function computeActiveObjective(params: {
       stage: 'mine_stone_ore',
       title: 'Mine Stone & Iron Ore in Millbrook Forest',
       detail:
-        'Use your Pickaxe in northern Millbrook Forest to quarry Stone (18) and Iron Ore while chopping 14 Wood for HopeTown\'s first Foundry.',
+        "Use your Pickaxe in northern Millbrook Forest to quarry Stone (18) and Iron Ore while chopping 14 Wood for HopeTown's first Foundry.",
       targetLocationId: 'millbrook_town',
       progressText: `${resources.wood}/14 Wood · ${resources.stone}/18 Stone`,
     };
@@ -590,29 +686,29 @@ export function computeActiveObjective(params: {
       stage: 'build_foundry',
       title: 'Build a Foundry at the Back of HopeTown',
       detail:
-        'Drive to HopeTown (7,480 m), walk into HopeTown\'s Back Yard, and build your first Smelting Foundry on a foundation pad.',
+        "Drive to HopeTown (7,480 m), walk into HopeTown's Back Yard, and build your first Smelting Foundry on a foundation pad.",
       targetLocationId: 'hopetown',
       progressText: '0/4 Foundries Built',
     };
   }
 
-  if (totalSmeltedCount < 2 || totalMoldedCount < 1) {
+  if (totalSmeltedCount < 2 && oceanQuest.trackBuiltMeters <= OCEAN_START_PIER_METERS) {
     return {
       stage: 'smelt_and_mold',
-      title: 'Melt Ores & Mold Foundry Gear in HopeTown',
+      title: 'Melt Ores at HopeTown Foundries',
       detail:
-        'Load Iron/Gold Ore into your HopeTown Foundries to melt ingots, then mold better Tools or permanent Dreadnought Buffs.',
+        'Smelt Millbrook Iron & Gold Ore into Iron Ingots, Steel Plates & Gold Alloy to construct the 30,000 m Northern Ocean Railroad from Pinecrest.',
       targetLocationId: 'hopetown',
       progressText: `${builtCount}/4 Foundries · ${totalSmeltedCount} Melted`,
     };
   }
 
   return {
-    stage: 'dreadnought_master',
-    title: 'Forge the Lv 25 Dreadnought Monster',
+    stage: 'build_ocean_railway',
+    title: 'Build 30,000 m Ocean Railroad North from Pinecrest',
     detail:
-      'Expand all 4 HopeTown Foundries, craft Molten Tier 5 Tools, and push all 15 train systems & 5 firearms toward Level 25!',
-    targetLocationId: 'hopetown',
-    progressText: `${builtCount}/4 Foundries · ${totalMoldedCount} Molded`,
+      'Drive to Pinecrest Depot (12,880 m), launch onto the Northern Ocean Line, and lay track by track across the 30,000 m ocean to find the Cure!',
+    targetLocationId: 'pinecrest_town',
+    progressText: `${oceanQuest.trackBuiltMeters.toLocaleString()} / 30,000 m`,
   };
 }

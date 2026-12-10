@@ -95,11 +95,15 @@ export function PauseOverlay({
               className="inline-flex items-center justify-center gap-2 rounded-md border border-[#E89020]/45 bg-[#252018] px-5 py-2.5 text-sm font-semibold text-[#F5BE49] transition-colors hover:border-[#E89020] cursor-pointer"
             >
               <TrainIcon className="h-4 w-4" />
-              <span>Return to Locomotive</span>
+              <span>
+                {hud.playMode === 'OCEAN_LINE'
+                  ? 'Return to Pinecrest Depot'
+                  : 'Return to Locomotive'}
+              </span>
             </button>
           )}
 
-          {hud.playMode === 'TRAIN' && (
+          {(hud.playMode === 'TRAIN' || hud.playMode === 'OCEAN_LINE') && (
             <button
               type="button"
               onClick={onOpenWorkshop}
@@ -209,3 +213,104 @@ export function GameOverModal({
     </div>
   );
 }
+
+interface VictoryModalProps {
+  hud: HudSnapshot;
+  onContinue: () => void;
+  onNewGame: () => void;
+  onReturnToTitle: () => void;
+}
+
+export function VictoryModal({
+  hud,
+  onContinue,
+  onNewGame,
+  onReturnToTitle,
+}: VictoryModalProps) {
+  const activeLoco = LOCOMOTIVES[hud.locomotiveId];
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#09120E]/85 p-4 backdrop-blur-xs">
+      <div className="w-full max-w-lg rounded-lg border border-[#6BE694]/45 bg-[#151D19] p-8 text-[#F2EDE4] shadow-2xl">
+        <div className="text-sm font-semibold text-[#6BE694]">
+          HopeTown Cured · 30,000 m Northern Ocean Line Complete
+        </div>
+        <h2 className="mt-1 font-display text-5xl font-bold text-[#F6F2EA]">
+          Victory — Cure Delivered
+        </h2>
+        <p className="mt-2.5 text-sm leading-relaxed text-[#C4D3C8]">
+          Your {activeLoco.name} bridged 30,000 meters of open ocean from
+          Pinecrest to Horizon Bio-Sanctuary, built the return loop back to the
+          mainland, and delivered the Zombie Virus Cure to HopeTown Sanctuary.
+        </p>
+
+        <dl className="mt-6 grid grid-cols-2 gap-4 border-y border-[#F2EDE4]/12 py-5 sm:grid-cols-3">
+          <div>
+            <dt className="text-xs text-[#9AB0A2]">Final Score</dt>
+            <dd className="mt-0.5 font-mono text-2xl font-bold text-[#F5BE49] tabular-nums">
+              {hud.score.toLocaleString()}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-[#9AB0A2]">Best Score</dt>
+            <dd className="mt-0.5 font-mono text-2xl font-bold text-[#F2EDE4] tabular-nums">
+              {hud.highScore.toLocaleString()}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-[#9AB0A2]">Days Survived</dt>
+            <dd className="mt-0.5 font-mono text-2xl font-bold text-[#6BE694] tabular-nums">
+              Day {hud.day}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-[#9AB0A2]">Zombies Eliminated</dt>
+            <dd className="mt-0.5 font-mono text-lg font-semibold text-[#E5DFD5] tabular-nums">
+              {hud.kills.toLocaleString()}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-[#9AB0A2]">Ocean Track</dt>
+            <dd className="mt-0.5 font-mono text-lg font-semibold text-[#8CE6FF] tabular-nums">
+              30,000 m + Loop
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-[#9AB0A2]">Deliveries</dt>
+            <dd className="mt-0.5 font-mono text-lg font-semibold text-[#E5DFD5] tabular-nums">
+              {hud.deliveriesCompleted.toLocaleString()}
+            </dd>
+          </div>
+        </dl>
+
+        <div className="mt-6 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={onContinue}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-[#3FC479] px-6 py-3.5 text-base font-semibold text-[#0E1913] transition-colors hover:bg-[#52D98D] whitespace-nowrap cursor-pointer"
+          >
+            <PlayIcon className="h-4 w-4" />
+            <span>Continue</span>
+          </button>
+          <button
+            type="button"
+            onClick={onNewGame}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-[#E89020] px-6 py-3.5 text-base font-semibold text-[#161412] transition-colors hover:bg-[#F3A033] whitespace-nowrap cursor-pointer"
+          >
+            <RotateCcwIcon className="h-4 w-4" />
+            <span>New Game</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={onReturnToTitle}
+          className="mt-2.5 inline-flex w-full items-center justify-center gap-2 rounded-md border border-[#F2EDE4]/14 bg-[#1D2621] px-5 py-2.5 text-xs font-medium text-[#D6E2D9] transition-colors hover:border-[#6BE694]/50 whitespace-nowrap cursor-pointer"
+        >
+          <HomeIcon className="h-3.5 w-3.5" />
+          <span>Title Screen / Load Save</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+

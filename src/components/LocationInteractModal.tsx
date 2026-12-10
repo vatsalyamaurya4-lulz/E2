@@ -50,6 +50,8 @@ interface LocationInteractModalProps {
   onEnterMillbrookForest: () => void;
   onEnterHopeTownFoundry: () => void;
   onOpenFoundry: () => void;
+  onEnterOceanLine: () => void;
+  onDeliverCure: () => void;
 }
 
 export function LocationInteractModal({
@@ -76,6 +78,8 @@ export function LocationInteractModal({
   onEnterMillbrookForest,
   onEnterHopeTownFoundry,
   onOpenFoundry,
+  onEnterOceanLine,
+  onDeliverCure,
 }: LocationInteractModalProps) {
   if (!hud.nearbyLocationId) return null;
 
@@ -288,9 +292,34 @@ export function LocationInteractModal({
             </>
           )}
 
-          {/* ==================== HOPETOWN (3,740 m) ==================== */}
+          {/* ==================== HOPETOWN (7,480 m) ==================== */}
           {isHopeTown && (
             <>
+              {hud.oceanQuest.cureClaimed &&
+                hud.oceanQuest.returnLoopBuilt >= hud.oceanReturnLoopTarget &&
+                !hud.oceanQuest.cureDelivered && (
+                  <div className="rounded-md border border-[#6BE694]/65 bg-[#15281F] p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[#6BE694]">
+                      <span>Zombie Virus Cure Coupled Behind Your Engine</span>
+                      <span className="font-mono text-[#F5BE49]">Final Delivery</span>
+                    </div>
+                    <h3 className="mt-1 font-display text-2xl font-bold text-[#F6F2EA]">
+                      Deliver the Cure to HopeTown Sanctuary
+                    </h3>
+                    <p className="mt-1.5 text-sm leading-relaxed text-[#D2E8D9]">
+                      You bridged the 30,000 m Northern Ocean, secured the Cryo-Cure at Horizon Bio-Sanctuary, and looped back to the mainland. Hand over the Cure to save HopeTown and win the game!
+                    </p>
+                    <button
+                      type="button"
+                      onClick={onDeliverCure}
+                      className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-md bg-[#3FC479] px-5 py-3 text-sm font-bold text-[#0E1913] transition-colors hover:bg-[#52D98D] whitespace-nowrap cursor-pointer"
+                    >
+                      <CheckIcon className="h-4 w-4" />
+                      <span>Deliver Cure to HopeTown</span>
+                    </button>
+                  </div>
+                )}
+
               <div className="rounded-md border border-[#5CD6CE]/25 bg-[#1C2122] p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2 font-semibold text-[#82ECE4]">
@@ -592,6 +621,57 @@ export function LocationInteractModal({
                       {hud.paperComplete || hud.tools.axeLevel > 0
                         ? 'Enter Millbrook Forest'
                         : `Locked (${hud.collectedPaperTowns.length}/6 Notes)`}
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              {/* Pinecrest Northern Ocean Railroad Expedition (30,000 m Crossing to Cure Island) */}
+              {loc.id === 'pinecrest_town' && (
+                <div className="flex flex-wrap items-center justify-between gap-4 rounded-md border border-[#5FA8B8]/55 bg-[#13222B] p-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                      <span className="text-[#8CE6FF]">
+                        Northern Ocean Railroad · 30,000 m to Cure Island
+                      </span>
+                      <span aria-hidden="true" className="text-[#4B6B7C]">
+                        ·
+                      </span>
+                      <span className="font-mono text-[#6BE694] tabular-nums">
+                        {hud.oceanQuest.trackBuiltMeters.toLocaleString()} /{' '}
+                        {hud.oceanTotalMeters.toLocaleString()} m Built
+                      </span>
+                      {hud.oceanQuest.cureClaimed && (
+                        <>
+                          <span aria-hidden="true" className="text-[#4B6B7C]">
+                            ·
+                          </span>
+                          <span className="font-mono text-[#F5BE49] tabular-nums">
+                            Loop {hud.oceanQuest.returnLoopBuilt}/
+                            {hud.oceanReturnLoopTarget}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-[#C9E2EE]">
+                      {hud.oceanQuest.cureDelivered
+                        ? 'Your 30,000 m ocean viaduct and Horizon Bio-Sanctuary return loop are permanently open for express runs across the northern sea.'
+                        : hud.oceanQuest.cureClaimed &&
+                            hud.oceanQuest.returnLoopBuilt >= hud.oceanReturnLoopTarget
+                          ? 'The Zombie Virus Cure is aboard and the Return Loop is complete! Head south to HopeTown (7,480 m) to deliver the Cure and win!'
+                          : `Switch onto Pinecrest's northern coastal spur and lay track by track across 30,000 m of open ocean using your Wood, Stone, Iron Ingots, Steel Plates & Gold Alloy. Next 1,000 m costs ${hud.oceanNextSegmentCostText}.`}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onEnterOceanLine}
+                    className="inline-flex items-center gap-2 rounded-md bg-[#34A8C9] px-4 py-2.5 text-xs font-bold text-[#0A1820] transition-colors hover:bg-[#49BCE0] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <TrainIcon className="h-4 w-4" />
+                    <span>
+                      {hud.oceanQuest.trackBuiltMeters > 600
+                        ? 'Continue Ocean Railroad'
+                        : 'Launch onto Ocean Line'}
                     </span>
                   </button>
                 </div>

@@ -74,6 +74,21 @@ export function WorldMapModal({
 
   const trainPt = getRingChartCoords(hud.trainPositionMeters);
   const spawnPt = getRingChartCoords(0);
+  const pinePt = getRingChartCoords(LOCATIONS.pinecrest_town.distanceMeters);
+  const oceanBuiltRatio = Math.min(
+    1,
+    hud.oceanQuest.trackBuiltMeters / Math.max(1, hud.oceanTotalMeters)
+  );
+  const cureIslandX = pinePt.x - 16;
+  const cureIslandY = -20;
+  const builtTipX = pinePt.x + (cureIslandX - pinePt.x) * oceanBuiltRatio;
+  const builtTipY = pinePt.y + (cureIslandY - pinePt.y) * oceanBuiltRatio;
+  const oceanTrainRatio = Math.min(
+    1,
+    hud.oceanTrainMeters / Math.max(1, hud.oceanTotalMeters)
+  );
+  const oceanTrainX = pinePt.x + (cureIslandX - pinePt.x) * oceanTrainRatio;
+  const oceanTrainY = pinePt.y + (cureIslandY - pinePt.y) * oceanTrainRatio;
 
   const deltaMeters = signedRingDeltaMeters(
     hud.trainPositionMeters,
@@ -158,12 +173,39 @@ export function WorldMapModal({
 
             <div className="relative mx-auto aspect-[16/10.5] max-h-[540px] w-full overflow-hidden rounded-md border border-[#8AD68A]/20 bg-[#1B2A1A]">
               <svg
-                viewBox="-18 -10 196 128"
+                viewBox="-22 -28 202 146"
                 preserveAspectRatio="xMidYMid meet"
                 className="h-full w-full select-none"
                 role="img"
-                aria-label="Continuous winding 14400 meter countryside railway loop showing rivers, bridges, locomotive position, HopeTown, Grand Iron Trainyard, 6 trading towns, outposts, and warehouses"
+                aria-label="Continuous winding 14400 meter countryside railway loop with Northern 30000 meter Ocean Causeway from Pinecrest to Cure Island"
               >
+                {/* Northern Ocean Basin above the countryside valley */}
+                <rect
+                  x={-26}
+                  y={-32}
+                  width={210}
+                  height={33}
+                  fill="#123E59"
+                  opacity="0.88"
+                />
+                <path
+                  d="M -26 1 Q 18 -3 56 2 T 136 -1 T 186 2"
+                  fill="none"
+                  stroke="#5FA8B8"
+                  strokeWidth="1.2"
+                  opacity="0.45"
+                />
+                <text
+                  x={122}
+                  y={-18}
+                  fontSize="2.7"
+                  fontWeight="700"
+                  fill="#8BD8F2"
+                  fontFamily="monospace"
+                  opacity="0.85"
+                >
+                  NORTHERN OCEAN · 30,000 m CROSSING
+                </text>
                 {/* Survey gridlines */}
                 <g
                   fill="none"
@@ -302,6 +344,75 @@ export function WorldMapModal({
                   stroke="#A3AAB0"
                   strokeWidth="0.65"
                 />
+
+                {/* 30,000m Northern Ocean Railway Spur from Pinecrest to Cure Sanctuary Island */}
+                <g pointerEvents="none">
+                  {/* Blueprint planned line */}
+                  <line
+                    x1={pinePt.x}
+                    y1={pinePt.y}
+                    x2={cureIslandX}
+                    y2={cureIslandY}
+                    stroke="rgba(140, 224, 255, 0.42)"
+                    strokeWidth="1.4"
+                    strokeDasharray="2 1.6"
+                  />
+                  {/* Built ocean viaduct track */}
+                  <line
+                    x1={pinePt.x}
+                    y1={pinePt.y}
+                    x2={builtTipX}
+                    y2={builtTipY}
+                    stroke="#F5BE49"
+                    strokeWidth="2.1"
+                    strokeLinecap="round"
+                  />
+                  {/* Return Loop parallel emerald arc when sections are built */}
+                  {hud.oceanQuest.returnLoopBuilt > 0 && (
+                    <path
+                      d={`M ${cureIslandX} ${cureIslandY} C ${cureIslandX - 9} ${cureIslandY - 6}, ${cureIslandX - 11} ${cureIslandY + 7}, ${pinePt.x - 4.5} ${pinePt.y - 1}`}
+                      fill="none"
+                      stroke="#6BE694"
+                      strokeWidth="1.35"
+                      strokeDasharray={
+                        hud.oceanQuest.returnLoopBuilt >= hud.oceanReturnLoopTarget
+                          ? undefined
+                          : '2 1.4'
+                      }
+                    />
+                  )}
+                  {/* Cure Sanctuary Island Marker */}
+                  <circle
+                    cx={cureIslandX}
+                    cy={cureIslandY}
+                    r={4.2}
+                    fill={hud.oceanQuest.cureClaimed ? '#3FC479' : '#1E6B5A'}
+                    stroke="#8EF2B3"
+                    strokeWidth="0.85"
+                  />
+                  <text
+                    x={cureIslandX + 6}
+                    y={cureIslandY - 1}
+                    fontSize="2.8"
+                    fontWeight="700"
+                    fill="#9BF5BC"
+                    fontFamily="monospace"
+                  >
+                    Cure Island (30,000m)
+                  </text>
+                  <text
+                    x={cureIslandX + 6}
+                    y={cureIslandY + 2.6}
+                    fontSize="2.2"
+                    fill="#BCE8FF"
+                    fontFamily="monospace"
+                  >
+                    {hud.oceanQuest.trackBuiltMeters.toLocaleString()}m built
+                    {hud.oceanQuest.returnLoopBuilt > 0
+                      ? ` · Loop ${hud.oceanQuest.returnLoopBuilt}/${hud.oceanReturnLoopTarget}`
+                      : ''}
+                  </text>
+                </g>
 
                 {/* Railway Bridge Markers */}
                 {RIVER_CROSSINGS.map((rv) => {
@@ -532,41 +643,51 @@ export function WorldMapModal({
 
                 {/* LIVE LOCOMOTIVE POSITION MARKER */}
                 <g pointerEvents="none">
-                  <circle
-                    cx={trainPt.x}
-                    cy={trainPt.y}
-                    r={4.5}
-                    fill="rgba(232, 144, 32, 0.28)"
-                    stroke="#E89020"
-                    strokeWidth="0.75"
-                  />
-                  <circle
-                    cx={trainPt.x}
-                    cy={trainPt.y}
-                    r={2.3}
-                    fill="#F5BE49"
-                    stroke="#141312"
-                    strokeWidth="0.6"
-                  />
-                  <rect
-                    x={trainPt.x - 6.8}
-                    y={trainPt.y - 8.4}
-                    width={13.6}
-                    height={3.8}
-                    rx={0.7}
-                    fill="#E89020"
-                  />
-                  <text
-                    x={trainPt.x}
-                    y={trainPt.y - 5.6}
-                    textAnchor="middle"
-                    fontSize="2.4"
-                    fontWeight="800"
-                    fill="#141312"
-                    fontFamily="monospace"
-                  >
-                    {activeLoco.shortName}
-                  </text>
+                  {(() => {
+                    const lx =
+                      hud.playMode === 'OCEAN_LINE' ? oceanTrainX : trainPt.x;
+                    const ly =
+                      hud.playMode === 'OCEAN_LINE' ? oceanTrainY : trainPt.y;
+                    return (
+                      <>
+                        <circle
+                          cx={lx}
+                          cy={ly}
+                          r={4.5}
+                          fill="rgba(232, 144, 32, 0.28)"
+                          stroke="#E89020"
+                          strokeWidth="0.75"
+                        />
+                        <circle
+                          cx={lx}
+                          cy={ly}
+                          r={2.3}
+                          fill="#F5BE49"
+                          stroke="#141312"
+                          strokeWidth="0.6"
+                        />
+                        <rect
+                          x={lx - 6.8}
+                          y={ly - 8.4}
+                          width={13.6}
+                          height={3.8}
+                          rx={0.7}
+                          fill="#E89020"
+                        />
+                        <text
+                          x={lx}
+                          y={ly - 5.6}
+                          textAnchor="middle"
+                          fontSize="2.4"
+                          fontWeight="800"
+                          fill="#141312"
+                          fontFamily="monospace"
+                        >
+                          {activeLoco.shortName}
+                        </text>
+                      </>
+                    );
+                  })()}
                 </g>
               </svg>
             </div>
@@ -715,6 +836,24 @@ export function WorldMapModal({
                         </strong>{' '}
                         per contract when hauled to another town along the loop.
                       </p>
+                    )}
+                    {selected.id === 'pinecrest_town' && (
+                      <div className="rounded-md border border-[#5FA8B8]/40 bg-[#13222A] p-3 text-xs text-[#CBE9F5]">
+                        <div className="font-semibold text-[#8CE6FF]">
+                          Northern Ocean Railroad (30,000 m)
+                        </div>
+                        <div className="mt-1 font-mono text-[#E8F6FC] tabular-nums">
+                          Track Built:{' '}
+                          {hud.oceanQuest.trackBuiltMeters.toLocaleString()} /{' '}
+                          {hud.oceanTotalMeters.toLocaleString()} m
+                          {hud.oceanQuest.cureClaimed
+                            ? ` · Cure Claimed · Loop ${hud.oceanQuest.returnLoopBuilt}/${hud.oceanReturnLoopTarget}`
+                            : ''}
+                        </div>
+                        <p className="mt-1 text-[11px] text-[#9AC2D2]">
+                          Pull alongside Pinecrest Depot and launch north to build track across the ocean to Cure Island.
+                        </p>
+                      </div>
                     )}
                   </div>
                 )}

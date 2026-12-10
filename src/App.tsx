@@ -9,7 +9,11 @@ import {
 } from 'react';
 import { CopyIcon, RotateCcwIcon } from './components/Icons';
 import { GameHud } from './components/GameHud';
-import { GameOverModal, PauseOverlay } from './components/GameOverlays';
+import {
+  GameOverModal,
+  PauseOverlay,
+  VictoryModal,
+} from './components/GameOverlays';
 import {
   type LoadFileEntry,
   type LoadedGameBundle,
@@ -515,8 +519,42 @@ function IronLineGame({
   }, []);
 
   const handleExitExploration = useCallback(() => {
-    engineRef.current?.exitExploration();
+    if (engineRef.current?.getHudSnapshot().playMode === 'OCEAN_LINE') {
+      engineRef.current.returnToPinecrestFromOcean();
+    } else {
+      engineRef.current?.exitExploration();
+    }
     setSaveSlots(listSaveSlots());
+  }, []);
+
+  const handleEnterOceanLine = useCallback(() => {
+    engineRef.current?.enterOceanLine();
+  }, []);
+
+  const handleReturnToPinecrest = useCallback(() => {
+    engineRef.current?.returnToPinecrestFromOcean();
+    setSaveSlots(listSaveSlots());
+  }, []);
+
+  const handleLayOceanTrack = useCallback((count = 1) => {
+    engineRef.current?.layOceanTrack(count);
+  }, []);
+
+  const handleClaimOceanCure = useCallback(() => {
+    engineRef.current?.claimOceanCure();
+  }, []);
+
+  const handleBuildReturnLoop = useCallback((count = 1) => {
+    engineRef.current?.buildOceanReturnLoopSection(count);
+  }, []);
+
+  const handleDeliverCure = useCallback(() => {
+    engineRef.current?.deliverCureToHopeTown();
+    setSaveSlots(listSaveSlots());
+  }, []);
+
+  const handleContinueAfterVictory = useCallback(() => {
+    engineRef.current?.continueAfterVictory();
   }, []);
 
   const handleCloseDialogue = useCallback(() => {
@@ -534,6 +572,7 @@ function IronLineGame({
   const hideCursor =
     gameState === 'PLAYING' &&
     (hud.playMode === 'TRAIN' ||
+      hud.playMode === 'OCEAN_LINE' ||
       (hud.playMode === 'RAID_EXPLORE' && hud.raidOutcome === 'ACTIVE') ||
       hud.playMode === 'FOREST_EXPLORE');
 
@@ -578,6 +617,10 @@ function IronLineGame({
           onExitExploration={handleExitExploration}
           onCloseDialogue={handleCloseDialogue}
           onTriggerDialogueAction={handleTriggerDialogueAction}
+          onLayOceanTrack={handleLayOceanTrack}
+          onClaimOceanCure={handleClaimOceanCure}
+          onBuildReturnLoop={handleBuildReturnLoop}
+          onReturnToPinecrest={handleReturnToPinecrest}
         />
       )}
 
@@ -648,6 +691,8 @@ function IronLineGame({
           onEnterMillbrookForest={handleEnterMillbrookForest}
           onEnterHopeTownFoundry={handleEnterHopeTownFoundry}
           onOpenFoundry={handleOpenFoundry}
+          onEnterOceanLine={handleEnterOceanLine}
+          onDeliverCure={handleDeliverCure}
         />
       )}
 
@@ -667,6 +712,15 @@ function IronLineGame({
         <GameOverModal
           hud={hud}
           onPlayAgain={handleStart}
+          onReturnToTitle={handleReturnToTitle}
+        />
+      )}
+
+      {gameState === 'VICTORY' && (
+        <VictoryModal
+          hud={hud}
+          onContinue={handleContinueAfterVictory}
+          onNewGame={handleStart}
           onReturnToTitle={handleReturnToTitle}
         />
       )}

@@ -7,6 +7,7 @@ export type GameState =
   | 'INTERACT'
   | 'NOTES'
   | 'FOUNDRY'
+  | 'VICTORY'
   | 'GAME_OVER';
 
 export type PlayMode =
@@ -14,7 +15,8 @@ export type PlayMode =
   | 'TOWN_EXPLORE'
   | 'RAID_EXPLORE'
   | 'FOREST_EXPLORE'
-  | 'HOPETOWN_FOUNDRY';
+  | 'HOPETOWN_FOUNDRY'
+  | 'OCEAN_LINE';
 
 export type WeaponId = 'pistol' | 'shotgun' | 'smg' | 'rifle' | 'launcher';
 
@@ -85,6 +87,14 @@ export interface ForgedBuffsState {
   overclockCores: number; // +18% fire rate & +250 Hull HP per stack (max 5)
 }
 
+export interface OceanQuestState {
+  trackBuiltMeters: number; // 0 to 30000
+  cureClaimed: boolean;
+  returnLoopBuilt: number; // 0 to 6 turnaround viaduct sections at 30,000m Cure Island
+  cureDelivered: boolean;
+  gameWon: boolean;
+}
+
 export interface ActiveObjective {
   stage:
     | 'collect_notes'
@@ -94,7 +104,11 @@ export interface ActiveObjective {
     | 'mine_stone_ore'
     | 'build_foundry'
     | 'smelt_and_mold'
-    | 'dreadnought_master';
+    | 'build_ocean_railway'
+    | 'claim_cure'
+    | 'build_return_loop'
+    | 'deliver_cure'
+    | 'victory_sandbox';
   title: string;
   detail: string;
   targetLocationId: LocationId | null;
@@ -340,6 +354,7 @@ export interface SaveGameData {
   forgedBuffs?: Partial<ForgedBuffsState>;
   totalSmeltedCount?: number;
   totalMoldedCount?: number;
+  oceanQuest?: Partial<OceanQuestState>;
 }
 
 export interface SaveSlotSummary {
@@ -379,6 +394,16 @@ export interface HudSnapshot {
   forgedBuffs: ForgedBuffsState;
   totalSmeltedCount: number;
   totalMoldedCount: number;
+  oceanQuest: OceanQuestState;
+  oceanTrainMeters: number;
+  oceanTotalMeters: number;
+  oceanReturnLoopTarget: number;
+  oceanPrompt: string | null;
+  canLayOceanTrack: boolean;
+  canClaimOceanCure: boolean;
+  canBuildReturnLoop: boolean;
+  oceanNextSegmentCostText: string;
+  oceanLoopSectionCostText: string;
   activeObjective: ActiveObjective;
   hp: number;
   maxHp: number;

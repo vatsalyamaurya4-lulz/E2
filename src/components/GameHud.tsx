@@ -61,6 +61,10 @@ interface GameHudProps {
   onExitExploration: () => void;
   onCloseDialogue: () => void;
   onTriggerDialogueAction: () => void;
+  onLayOceanTrack: (count?: number) => void;
+  onClaimOceanCure: () => void;
+  onBuildReturnLoop: (count?: number) => void;
+  onReturnToPinecrest: () => void;
 }
 
 function formatCooldown(seconds: number): string {
@@ -88,6 +92,10 @@ export function GameHud({
   onExitExploration,
   onCloseDialogue,
   onTriggerDialogueAction,
+  onLayOceanTrack,
+  onClaimOceanCure,
+  onBuildReturnLoop,
+  onReturnToPinecrest,
 }: GameHudProps) {
   const paperCount = hud.collectedPaperTowns.length;
   const paperTotal = TRADING_TOWN_IDS.length;
@@ -1028,6 +1036,403 @@ export function GameHud({
   }
 
   // =========================================================================
+  // 30,000m NORTHERN OCEAN RAILROAD HUD
+  // =========================================================================
+  if (hud.playMode === 'OCEAN_LINE') {
+    const activeLoco = LOCOMOTIVES[hud.locomotiveId];
+    const hpRatio =
+      hud.maxHp > 0 ? Math.max(0, Math.min(1, hud.hp / hud.maxHp)) : 0;
+    const hpBarColor =
+      hpRatio > 0.6
+        ? 'bg-[#3C9A6E]'
+        : hpRatio > 0.3
+          ? 'bg-[#E89020]'
+          : 'bg-[#DC3B3B]';
+    const builtPct = Math.min(
+      100,
+      (hud.oceanQuest.trackBuiltMeters / Math.max(1, hud.oceanTotalMeters)) * 100
+    );
+    const trainPct = Math.min(
+      100,
+      (hud.oceanTrainMeters / Math.max(1, hud.oceanTotalMeters)) * 100
+    );
+    const steamReady = hud.steamCharge >= 100;
+    const trackComplete =
+      hud.oceanQuest.trackBuiltMeters >= hud.oceanTotalMeters;
+    const loopComplete =
+      hud.oceanQuest.returnLoopBuilt >= hud.oceanReturnLoopTarget;
+    const oceanZoneLabel =
+      hud.oceanTrainMeters >= 29000
+        ? 'Horizon Bio-Sanctuary Island'
+        : hud.oceanTrainMeters >= 20000
+          ? 'Abyssal Storm Crossing'
+          : hud.oceanTrainMeters >= 10000
+            ? 'Deep Ocean Strait'
+            : 'Coastal Shallows';
+
+    return (
+      <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4 md:p-5">
+        {/* TOP BAR */}
+        <div className="flex flex-col gap-2.5">
+          <div className="flex items-start justify-between gap-4">
+            {/* Top-Left: Locomotive Hull + Coins + Objective */}
+            <div className="pointer-events-auto flex flex-col gap-2 rounded-md border border-[#5FA8B8]/30 bg-[#121C22]/92 px-4 py-3 backdrop-blur-sm min-w-[260px]">
+              <div className="flex items-center justify-between gap-4 text-xs">
+                <span className="font-medium text-[#D2E6F0]">
+                  {activeLoco.shortName} Hull
+                </span>
+                <span className="font-mono font-bold text-[#F2EDE4] tabular-nums">
+                  {hud.hp} / {hud.maxHp}
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-sm bg-[#1F2D35]">
+                <div
+                  className={`h-full transition-all duration-150 ${hpBarColor}`}
+                  style={{ width: `${hpRatio * 100}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3 border-t border-[#F2EDE4]/10 pt-2 text-xs">
+                <span className="font-mono font-bold text-[#F5BE49] tabular-nums">
+                  {hud.coins.toLocaleString()} Coins
+                </span>
+                <span className="font-mono text-[#8CE6FF] tabular-nums">
+                  {hud.oceanQuest.cureClaimed
+                    ? 'Cure Aboard'
+                    : oceanZoneLabel}
+                </span>
+              </div>
+              <div className="border-t border-[#F2EDE4]/10 pt-1.5 text-[11px] leading-snug">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[#6BE694]">
+                    {hud.activeObjective.title}
+                  </span>
+                  <span className="font-mono text-[#F5BE49] tabular-nums shrink-0">
+                    {hud.activeObjective.progressText}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Top-Center: 30,000m Ocean Track Meter + Materials + Build Controls */}
+            <div className="pointer-events-auto flex flex-col items-center gap-2 max-w-2xl flex-1">
+              <div className="w-full rounded-md border border-[#5FA8B8]/40 bg-[#121C22]/94 px-4 py-2.5 backdrop-blur-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-display text-base font-bold text-[#F6F2EA]">
+                    Northern Ocean Railroad
+                  </span>
+                  <span className={`inline-flex items-center gap-1 font-mono font-semibold tabular-nums ${timeColorClass}`}>
+                    {isNightPhase ? (
+                      <MoonIcon className="h-3.5 w-3.5" />
+                    ) : (
+                      <SunIcon className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {hud.clockText} {hud.timeOfDayLabel}
+                    </span>
+                  </span>
+                  <span className="font-mono font-bold text-[#8CE6FF] tabular-nums">
+                    Train {hud.oceanTrainMeters.toLocaleString()} m · Built{' '}
+                    {hud.oceanQuest.trackBuiltMeters.toLocaleString()} /{' '}
+                    {hud.oceanTotalMeters.toLocaleString()} m
+                  </span>
+                </div>
+
+                {/* Progress Bar: Built Viaduct + Live Train Marker */}
+                <div className="relative mt-2 h-2.5 w-full overflow-hidden rounded-sm bg-[#1B2B36]">
+                  <div
+                    className="h-full bg-[#38A9CC] transition-all duration-200"
+                    style={{ width: `${builtPct}%` }}
+                  />
+                  <div
+                    className="absolute top-0 bottom-0 w-2 rounded-xs bg-[#F5BE49] shadow"
+                    style={{ left: `calc(${trainPct}% - 4px)` }}
+                  />
+                </div>
+
+                {/* Live Construction Materials Strip */}
+                <div className="mt-2 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[11px] font-mono tabular-nums">
+                  {(['wood', 'stone', 'ironIngot', 'steelPlate', 'goldAlloy'] as const).map(
+                    (id, idx) => (
+                      <span key={id} className="inline-flex items-center gap-1.5">
+                        {idx > 0 && (
+                          <span aria-hidden="true" className="text-[#49616E]">
+                            ·
+                          </span>
+                        )}
+                        <span style={{ color: RESOURCE_META[id].color }}>
+                          {RESOURCE_META[id].shortName} {hud.resources[id]}
+                        </span>
+                      </span>
+                    )
+                  )}
+                </div>
+
+                {/* Track Laying / Cure Claim / Return Loop Action Buttons */}
+                <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2 border-t border-[#F2EDE4]/10 pt-2">
+                  {!trackComplete ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onLayOceanTrack(1)}
+                        className={`rounded px-3.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                          hud.canLayOceanTrack
+                            ? 'bg-[#E89020] text-[#161412] hover:bg-[#F3A033]'
+                            : 'border border-[#F2EDE4]/16 bg-[#1C2830] text-[#9CB3BF] hover:border-[#F5BE49]/45'
+                        }`}
+                      >
+                        Lay Track +1,000 m ({hud.oceanNextSegmentCostText})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onLayOceanTrack(5)}
+                        className={`rounded px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                          hud.canLayOceanTrack
+                            ? 'bg-[#34A8C9] text-[#091820] hover:bg-[#49BCE0]'
+                            : 'border border-[#F2EDE4]/14 bg-[#19242B] text-[#8DA3B0]'
+                        }`}
+                      >
+                        +5 Tracks
+                      </button>
+                    </>
+                  ) : !hud.oceanQuest.cureClaimed ? (
+                    <button
+                      type="button"
+                      onClick={onClaimOceanCure}
+                      className={`rounded px-4 py-1.5 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                        hud.canClaimOceanCure
+                          ? 'bg-[#3FC479] text-[#0D1A12] hover:bg-[#52D98D]'
+                          : 'border border-[#6BE694]/35 bg-[#172822] text-[#99D6B0]'
+                      }`}
+                    >
+                      {hud.canClaimOceanCure
+                        ? 'Claim Zombie Virus Cure (E)'
+                        : 'Drive to Sanctuary Island (30,000 m) to Claim Cure'}
+                    </button>
+                  ) : !loopComplete ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onBuildReturnLoop(1)}
+                        className={`rounded px-3.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                          hud.canBuildReturnLoop
+                            ? 'bg-[#3FC479] text-[#0D1A12] hover:bg-[#52D98D]'
+                            : 'border border-[#6BE694]/35 bg-[#172822] text-[#99D6B0]'
+                        }`}
+                      >
+                        Build Return Loop ({hud.oceanQuest.returnLoopBuilt}/
+                        {hud.oceanReturnLoopTarget}) ·{' '}
+                        {hud.oceanLoopSectionCostText}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onBuildReturnLoop(6)}
+                        className="rounded border border-[#6BE694]/40 bg-[#182B24] px-3 py-1.5 text-xs font-semibold text-[#9BF5BC] transition-colors hover:bg-[#20382F] whitespace-nowrap cursor-pointer"
+                      >
+                        Build All
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={onReturnToPinecrest}
+                      className="rounded bg-[#3FC479] px-4 py-1.5 text-xs font-bold text-[#0D1A12] transition-colors hover:bg-[#52D98D] whitespace-nowrap cursor-pointer"
+                    >
+                      Take Completed Return Loop to Pinecrest (E) → Deliver Cure to HopeTown
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {hud.oceanPrompt && (
+                <div className="rounded-md border border-[#F5BE49]/55 bg-[#181B18]/94 px-4 py-1.5 text-xs font-semibold text-[#F6E4B8] backdrop-blur-sm">
+                  {hud.oceanPrompt}
+                </div>
+              )}
+            </div>
+
+            {/* Top-Right: Map, Workshop, Return to Pinecrest, Mute, Pause */}
+            <div className="pointer-events-auto flex items-center gap-2">
+              {hud.crew.survivorAboard && (
+                <button
+                  type="button"
+                  onClick={onOpenMap}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#5FA8B8]/45 bg-[#14232C]/92 px-3 py-2.5 text-sm font-semibold text-[#BBE6F5] transition-colors hover:border-[#8CE6FF] whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <MapIcon className="h-4 w-4 text-[#8CE6FF]" />
+                  <span>Map (M)</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onOpenWorkshop}
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#F2EDE4]/16 bg-[#141E24]/92 px-3 py-2.5 text-sm font-semibold text-[#F2EDE4] transition-colors hover:border-[#E89020]/60 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <WrenchIcon className="h-4 w-4" />
+                <span>Workshop</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onReturnToPinecrest}
+                className="inline-flex items-center gap-2 rounded-md bg-[#E89020] px-3.5 py-2.5 text-sm font-semibold text-[#161412] transition-colors hover:bg-[#F3A033] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <TrainIcon className="h-4 w-4" />
+                <span>Pinecrest</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleMute}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-[#F2EDE4]/15 bg-[#121C22]/90 text-[#E5DFD5] transition-colors hover:border-[#E89020]/50 cursor-pointer"
+                aria-label={muted ? 'Unmute sound' : 'Mute sound'}
+              >
+                {muted ? (
+                  <VolumeOffIcon className="h-4 w-4" />
+                ) : (
+                  <VolumeOnIcon className="h-4 w-4" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={onTogglePause}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-[#F2EDE4]/15 bg-[#121C22]/90 text-[#E5DFD5] transition-colors hover:border-[#E89020]/50 cursor-pointer"
+                aria-label="Pause game"
+              >
+                <PauseIcon className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {hud.bannerMessage && (
+            <div className="mx-auto rounded-md border border-[#8CE6FF]/45 bg-[#121C22]/94 px-5 py-2 text-center text-sm font-semibold text-[#E8F6FC] backdrop-blur-sm">
+              {hud.bannerMessage}
+            </div>
+          )}
+        </div>
+
+        {/* BOTTOM BAR: Speed, Lights, Steam Blast, Weapon Hotbar */}
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="pointer-events-auto flex items-center gap-3 rounded-md border border-[#5FA8B8]/25 bg-[#121C22]/90 px-4 py-2.5 backdrop-blur-sm">
+            <div className="min-w-[92px]">
+              <div className="text-xs text-[#9BB7C4]">Ocean Express</div>
+              <div className="font-mono text-base font-bold text-[#F2EDE4] tabular-nums">
+                {hud.speedKmh}{' '}
+                <span className="text-xs font-normal text-[#9BB7C4]">km/h</span>
+              </div>
+            </div>
+
+            <div className="h-8 w-px bg-[#F2EDE4]/10" />
+
+            <button
+              type="button"
+              onClick={onToggleLights}
+              className={`flex items-center gap-2 rounded px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                hud.trainLightsOn
+                  ? 'bg-[#E8B138] text-[#17130A] hover:bg-[#F5C556]'
+                  : 'border border-[#F2EDE4]/14 bg-[#1C2830] text-[#CFC6B8] hover:border-[#E89020]/50'
+              }`}
+            >
+              <LampIcon className="h-4 w-4 shrink-0" />
+              <span>{hud.trainLightsOn ? 'Lights On (L)' : 'Lights Off (L)'}</span>
+            </button>
+
+            <div className="h-8 w-px bg-[#F2EDE4]/10" />
+
+            <button
+              type="button"
+              onClick={onTriggerSteam}
+              disabled={!steamReady}
+              className={`flex items-center gap-2.5 rounded px-3 py-1.5 text-left transition-colors whitespace-nowrap shrink-0 ${
+                steamReady
+                  ? 'bg-[#2E6B7E] text-[#F4F8F8] hover:bg-[#3A8299] cursor-pointer'
+                  : 'bg-[#1A252C] text-[#7A919E] cursor-not-allowed'
+              }`}
+            >
+              <FlameIcon className="h-4 w-4 shrink-0" />
+              <div>
+                <div className="text-xs font-semibold leading-tight">
+                  Steam Blast (Space)
+                </div>
+                <div className="mt-1 h-1.5 w-24 overflow-hidden rounded-xs bg-black/35">
+                  <div
+                    className={`h-full transition-all duration-100 ${
+                      steamReady ? 'bg-[#F5BE49]' : 'bg-[#7A9AA3]'
+                    }`}
+                    style={{ width: `${hud.steamCharge}%` }}
+                  />
+                </div>
+              </div>
+            </button>
+          </div>
+
+          <div className="pointer-events-auto flex items-center gap-2 rounded-md border border-[#5FA8B8]/25 bg-[#121C22]/90 px-3 py-2 backdrop-blur-sm">
+            <div className="flex items-center gap-1">
+              {WEAPON_ORDER.map((id) => {
+                const def = WEAPONS[id];
+                const state = hud.weapons[id];
+                const isActive = hud.activeWeapon === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    disabled={!state.unlocked}
+                    onClick={() => onSelectWeapon(id)}
+                    className={`flex items-center gap-1.5 rounded px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      isActive
+                        ? 'bg-[#E89020] text-[#161412] font-semibold'
+                        : state.unlocked
+                          ? 'bg-[#1E2C34] text-[#E5DFD5] hover:bg-[#283B45] cursor-pointer'
+                          : 'bg-[#162026] text-[#5C707C] cursor-not-allowed'
+                    }`}
+                  >
+                    <span className="font-mono opacity-75">{def.hotkey}</span>
+                    <span>{def.shortName}</span>
+                    {state.unlocked && (
+                      <span className="font-mono text-[11px] opacity-75">
+                        L{state.level}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mx-1 h-7 w-px bg-[#F2EDE4]/10" />
+
+            <div className="min-w-[88px] px-1 text-right">
+              <div className="text-xs text-[#9BB7C4]">
+                {hud.reloading
+                  ? 'Reloading'
+                  : WEAPONS[hud.activeWeapon].shortName}
+              </div>
+              <div className="font-mono text-base font-bold text-[#F2EDE4] tabular-nums">
+                {hud.reloading ? (
+                  <span className="text-[#E89020]">
+                    {Math.round(hud.reloadProgress * 100)}%
+                  </span>
+                ) : (
+                  <>
+                    {hud.ammo}
+                    <span className="text-xs font-normal text-[#7E96A3]">
+                      /{hud.maxAmmo}
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="hidden xl:block rounded-md border border-[#5FA8B8]/20 bg-[#121C22]/82 px-3.5 py-2 text-xs text-[#A7C4D1]">
+            D North · A South · E Build Track / Claim Cure · Shoot Sea-Climbers
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
   // MAIN LOCOMOTIVE OVERWORLD HUD
   // =========================================================================
   const activeLoco = LOCOMOTIVES[hud.locomotiveId];
@@ -1063,6 +1468,26 @@ export function GameHud({
   const steamReady = hud.steamCharge >= 100;
 
   const compassInfo = (() => {
+    if (
+      hud.oceanQuest.cureClaimed &&
+      hud.oceanQuest.returnLoopBuilt >= hud.oceanReturnLoopTarget &&
+      !hud.oceanQuest.cureDelivered
+    ) {
+      const hope = LOCATIONS.hopetown;
+      const delta = signedRingDeltaMeters(
+        hud.trainPositionMeters,
+        hope.distanceMeters
+      );
+      return {
+        kind: 'cargo' as const,
+        label: 'Zombie Virus Cure Aboard',
+        target: hope.name,
+        bearing:
+          hud.nearbyLocationId === 'hopetown'
+            ? 'Deliver Cure Here (E)'
+            : `${Math.abs(delta).toLocaleString()} m ${delta >= 0 ? 'Ahead (D →)' : '(← A) Astern'}`,
+      };
+    }
     if (!hud.crew.survivorAboard) {
       const delta = signedRingDeltaMeters(
         hud.trainPositionMeters,
