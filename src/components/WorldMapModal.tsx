@@ -727,7 +727,7 @@ export function WorldMapModal({
                       <li>
                         <strong className="text-[#E5DFD5]">E1 (Gray)</strong> ·{' '}
                         <span className="font-mono text-[#F5BE49]">2,000 Coins</span> — +1
-                        extra upgrade level on every train upgrade (Lv 5 max)
+                        extra upgrade level on every train upgrade (Lv 26 max)
                       </li>
                       <li>
                         <strong className="text-[#9AC6FF]">Caledonian 812 Class</strong> ·{' '}
@@ -738,6 +738,12 @@ export function WorldMapModal({
                         <strong className="text-[#82E0A6]">GWR Pannier Tank</strong> ·{' '}
                         <span className="font-mono text-[#F5BE49]">5,000 Coins</span> — E1
                         buffs + extra twin nose cannons &amp; 4 cargo car limit
+                      </li>
+                      <li>
+                        <strong className="text-[#FF857A]">Black V</strong> ·{' '}
+                        <span className="font-mono text-[#F5BE49]">10,000 Coins</span> —{' '}
+                        +220 km/h speed bonus, Lv 26 upgrades, 3 cargo cars &amp; 4-6-0
+                        gloss-black tender
                       </li>
                     </ul>
                   </div>

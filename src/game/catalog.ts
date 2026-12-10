@@ -178,6 +178,7 @@ export const LOCOMOTIVE_ORDER: LocomotiveId[] = [
   'e1',
   'caledonian_812',
   'pannier_tank',
+  'black_v',
 ];
 
 export const LOCOMOTIVES: Record<LocomotiveId, LocomotiveDefinition> = {
@@ -193,6 +194,7 @@ export const LOCOMOTIVES: Record<LocomotiveId, LocomotiveDefinition> = {
     trimColor: '#C89947',
     extraUpgradeLevels: 0,
     maxSpeedKmhOverride: null,
+    bonusSpeedKmh: 0,
     cargoCapacity: 2,
     bonusHullHp: 0,
     extraArmament: false,
@@ -217,6 +219,7 @@ export const LOCOMOTIVES: Record<LocomotiveId, LocomotiveDefinition> = {
     trimColor: '#D6D9DD',
     extraUpgradeLevels: 1,
     maxSpeedKmhOverride: null,
+    bonusSpeedKmh: 0,
     cargoCapacity: 2,
     bonusHullHp: 60,
     extraArmament: false,
@@ -240,6 +243,7 @@ export const LOCOMOTIVES: Record<LocomotiveId, LocomotiveDefinition> = {
     trimColor: '#E8C468',
     extraUpgradeLevels: 1,
     maxSpeedKmhOverride: 230,
+    bonusSpeedKmh: 0,
     cargoCapacity: 2,
     bonusHullHp: 110,
     extraArmament: false,
@@ -264,6 +268,7 @@ export const LOCOMOTIVES: Record<LocomotiveId, LocomotiveDefinition> = {
     trimColor: '#D9A74E',
     extraUpgradeLevels: 1,
     maxSpeedKmhOverride: null,
+    bonusSpeedKmh: 0,
     cargoCapacity: 4,
     bonusHullHp: 180,
     extraArmament: true,
@@ -275,6 +280,32 @@ export const LOCOMOTIVES: Record<LocomotiveId, LocomotiveDefinition> = {
       'Extra Armament: Built-in twin forward cannons & +25% turret damage',
       '4 base coupled cargo car limit (up to 7 cars with Freight Coupling!)',
       '+180 Base Hull HP heavy pannier framing',
+    ],
+  },
+  black_v: {
+    id: 'black_v',
+    name: 'Black V',
+    shortName: 'Black V',
+    classCode: '4-6-0 Tender',
+    cost: 10000,
+    liveryLabel: 'LMS Gloss Black & Crimson',
+    primaryColor: '#1E2024',
+    secondaryColor: '#111215',
+    trimColor: '#C9382E',
+    extraUpgradeLevels: 1,
+    maxSpeedKmhOverride: null,
+    bonusSpeedKmh: 220,
+    cargoCapacity: 3,
+    bonusHullHp: 220,
+    extraArmament: false,
+    hasTender: true,
+    summary:
+      'Legendary Stanier Class 5MT mixed-traffic express titan engineered with a flat +220 km/h speed surge, gloss-black armor, and blistering acceleration across both valley rails and the northern ocean viaduct.',
+    buffs: [
+      '+220 km/h flat speed bonus on top of all Steam Boiler upgrades',
+      '+1 extra upgrade level on EVERY train upgrade (Max Lv 26)',
+      'Blistering express acceleration & 6-wheel gloss-black coal tender',
+      '3 base coupled cargo car limit & +220 Base Hull HP',
     ],
   },
 };
@@ -1234,16 +1265,27 @@ export function getLocomotiveMaxSpeedKmh(
 ): number {
   const loco = LOCOMOTIVES[locomotiveId];
   if (loco.maxSpeedKmhOverride !== null) {
-    return loco.maxSpeedKmhOverride + Math.min(110, steamBoilerLevel * 5);
+    return (
+      loco.maxSpeedKmhOverride +
+      loco.bonusSpeedKmh +
+      Math.min(110, steamBoilerLevel * 5)
+    );
   }
-  return 78 + steamBoilerLevel * 10;
+  return 78 + steamBoilerLevel * 10 + loco.bonusSpeedKmh;
 }
 
 export function getLocomotiveMaxForwardPxPerSec(
   locomotiveId: LocomotiveId,
   steamBoilerLevel: number
 ): number {
-  if (LOCOMOTIVES[locomotiveId].maxSpeedKmhOverride !== null) {
+  const loco = LOCOMOTIVES[locomotiveId];
+  if (loco.bonusSpeedKmh > 0) {
+    return Math.min(
+      1560,
+      330 + steamBoilerLevel * 26 + Math.round(loco.bonusSpeedKmh * 2.7)
+    );
+  }
+  if (loco.maxSpeedKmhOverride !== null) {
     return Math.min(1120, 760 + steamBoilerLevel * 14);
   }
   return Math.min(980, 330 + steamBoilerLevel * 26);

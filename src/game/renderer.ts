@@ -1363,10 +1363,18 @@ function drawTrainConsist(
   const loco = LOCOMOTIVES[train.locomotiveId];
   let tailAttachX = train.x - 86;
 
-  // 1. Optional coupled 6-wheel Coal Tender for Caledonian 812 Class
+  // 1. Optional coupled 6-wheel Coal Tender (Caledonian 812 & Black V)
   if (loco.hasTender) {
     const tenderCenterX = tailAttachX - 48;
-    drawCaledonianTender(ctx, tenderCenterX, train.y, train.wheelPhase, train.hitFlash);
+    drawCaledonianTender(
+      ctx,
+      tenderCenterX,
+      train.y,
+      train.wheelPhase,
+      train.hitFlash,
+      loco.primaryColor,
+      loco.trimColor
+    );
     tailAttachX = tenderCenterX - 46;
   }
 
@@ -1431,12 +1439,14 @@ function drawCaledonianTender(
   x: number,
   y: number,
   wheelPhase: number,
-  hitFlash: number
+  hitFlash: number,
+  primaryColor: string,
+  trimColor: string
 ) {
   ctx.save();
   ctx.translate(x, y);
 
-  // Coupler bar to 812 cab
+  // Coupler bar to tender engine cab
   drawCouplerLink(ctx, 48, 36, 0);
 
   // Drop shadow
@@ -1463,11 +1473,11 @@ function drawCaledonianTender(
     ctx.fillRect(wx - 4, 29 - wJitter * 0.2, 8, 3);
   }
 
-  // Caledonian Royal Blue tender tank walls
-  ctx.fillStyle = hitFlash > 0 ? '#7CA6DB' : '#2C5C96';
+  // Livery-matched tender tank walls
+  ctx.fillStyle = hitFlash > 0 ? '#7CA6DB' : primaryColor;
   roundRect(ctx, -38, -28, 76, 56, 3);
   ctx.fill();
-  ctx.strokeStyle = '#E8C468';
+  ctx.strokeStyle = trimColor;
   ctx.lineWidth = 1.4;
   ctx.strokeRect(-35, -25, 70, 50);
 
@@ -1662,6 +1672,8 @@ function drawLeadLocomotive(
   const isE1 = train.locomotiveId === 'e1';
   const is812 = train.locomotiveId === 'caledonian_812';
   const isPannier = train.locomotiveId === 'pannier_tank';
+  const isBlackV = train.locomotiveId === 'black_v';
+  const isTender = is812 || isBlackV;
 
   ctx.save();
   ctx.translate(train.x, train.y);
@@ -1767,7 +1779,7 @@ function drawLeadLocomotive(
   ctx.fillStyle = '#232527';
   roundRect(ctx, -78, -33, 154, 66, 4);
   ctx.fill();
-  ctx.strokeStyle = is812 ? '#B3352F' : '#3F4347';
+  ctx.strokeStyle = isBlackV ? '#C9382E' : is812 ? '#B3352F' : '#3F4347';
   ctx.lineWidth = 1.6;
   ctx.stroke();
 
@@ -1776,7 +1788,7 @@ function drawLeadLocomotive(
   const trim = loco.trimColor;
 
   // ---- BODYWORK BY LOCOMOTIVE CLASS ----
-  if (!is812) {
+  if (!isTender) {
     // Tank Locomotives: E2 (long side tanks), E1 (compact gray side tanks), Pannier (elevated boxed pannier tanks)
     const tankStartX = isE1 ? -14 : isPannier ? -18 : -20;
     const tankLen = isE1 ? 60 : isPannier ? 66 : 74;
@@ -1812,7 +1824,7 @@ function drawLeadLocomotive(
       }
     }
   } else {
-    // Caledonian 812 Class: Open royal-blue splasher arches flanking sleek tender-engine boiler!
+    // Tender Locomotives (Caledonian 812 & Black V): Open splasher arches flanking sleek express boiler
     for (const side of [-1, 1]) {
       const sy = side < 0 ? -30 : 21;
       ctx.fillStyle = primary;
@@ -1825,7 +1837,7 @@ function drawLeadLocomotive(
   }
 
   // ---- CYLINDRICAL BOILER & DARK IRON SMOKEBOX ----
-  const boilerW = is812 ? 36 : 31;
+  const boilerW = isBlackV ? 38 : is812 ? 36 : 31;
   const boilerGrad = ctx.createLinearGradient(0, -boilerW * 0.5, 0, boilerW * 0.5);
   boilerGrad.addColorStop(0, secondary);
   boilerGrad.addColorStop(0.45, primary);
@@ -1850,6 +1862,19 @@ function drawLeadLocomotive(
   ctx.strokeStyle = '#4B5056';
   ctx.lineWidth = 1;
   ctx.stroke();
+
+  // Black V aerodynamic gloss-black & crimson-lined smoke deflectors flanking the smokebox
+  if (isBlackV) {
+    for (const side of [-1, 1]) {
+      const dy = side < 0 ? -27 : 20.5;
+      ctx.fillStyle = '#14161A';
+      roundRect(ctx, 43, dy, 30, 6.5, 2);
+      ctx.fill();
+      ctx.strokeStyle = trim;
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+    }
+  }
 
   // Smokebox nose boss
   ctx.fillStyle = '#2A2D30';
@@ -1930,7 +1955,7 @@ function drawLeadLocomotive(
   }
 
   // ---- CAB & REAR BUNKER ----
-  if (!is812) {
+  if (!isTender) {
     // Tank engine rear coal bunker (-76 to -52)
     ctx.fillStyle = secondary;
     ctx.fillRect(-76, -28, 25, 56);
@@ -1952,7 +1977,7 @@ function drawLeadLocomotive(
       ctx.fill();
     }
   } else {
-    // Caledonian 812 rear footplate walkway connecting to tender
+    // Tender engine rear footplate walkway connecting to tender (812 & Black V)
     ctx.fillStyle = '#2B2E32';
     ctx.fillRect(-78, -24, 26, 48);
   }

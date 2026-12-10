@@ -5118,7 +5118,12 @@ export class IronLineEngine {
 
     const maxFwd = this.getMaxForwardSpeed();
     const maxRev = this.getMaxReverseSpeed();
-    const expressBoost = this.locomotiveId === 'caledonian_812' ? 1.85 : 1;
+    const expressBoost =
+      this.locomotiveId === 'black_v'
+        ? 2.4
+        : this.locomotiveId === 'caledonian_812'
+          ? 1.85
+          : 1;
     const accel = (340 + this.upgrades.steamBoiler * 72) * expressBoost;
     const brakeForce = (490 + this.upgrades.steamBoiler * 60) * expressBoost;
 
@@ -5197,7 +5202,13 @@ export class IronLineEngine {
     const oceanSpeedMult = 1.85;
     const maxFwd = this.getMaxForwardSpeed() * oceanSpeedMult;
     const maxRev = this.getMaxReverseSpeed() * oceanSpeedMult;
-    const accel = (620 + this.upgrades.steamBoiler * 115) * (this.locomotiveId === 'caledonian_812' ? 1.5 : 1);
+    const oceanExpressBoost =
+      this.locomotiveId === 'black_v'
+        ? 1.85
+        : this.locomotiveId === 'caledonian_812'
+          ? 1.5
+          : 1;
+    const accel = (620 + this.upgrades.steamBoiler * 115) * oceanExpressBoost;
     const brakeForce = 920 + this.upgrades.steamBoiler * 110;
 
     if (forward && !reverse) {

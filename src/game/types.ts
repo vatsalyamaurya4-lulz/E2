@@ -20,7 +20,12 @@ export type PlayMode =
 
 export type WeaponId = 'pistol' | 'shotgun' | 'smg' | 'rifle' | 'launcher';
 
-export type LocomotiveId = 'e2' | 'e1' | 'caledonian_812' | 'pannier_tank';
+export type LocomotiveId =
+  | 'e2'
+  | 'e1'
+  | 'caledonian_812'
+  | 'pannier_tank'
+  | 'black_v';
 
 export type TrainUpgradeId =
   | 'ramPlow'
@@ -163,12 +168,13 @@ export interface LocomotiveDefinition {
   primaryColor: string;
   secondaryColor: string;
   trimColor: string;
-  extraUpgradeLevels: number; // 0 for E2 (Lv 25), +1 for E1 / Caledonian 812 / Pannier Tank (Lv 26)
+  extraUpgradeLevels: number; // 0 for E2 (Lv 25), +1 for E1 / Caledonian 812 / Pannier Tank / Black V (Lv 26)
   maxSpeedKmhOverride: number | null; // 230 for Caledonian 812
-  cargoCapacity: number; // 2 default, 4 for Pannier Tank
+  bonusSpeedKmh: number; // +220 km/h flat speed bonus for Black V
+  cargoCapacity: number; // 2 default, 3 for Black V, 4 for Pannier Tank
   bonusHullHp: number;
   extraArmament: boolean; // Pannier Tank extra nose twin-turrets & +25% turret firepower
-  hasTender: boolean; // Caledonian 812 0-6-0 coal tender
+  hasTender: boolean; // Coupled 6-wheel coal tender (Caledonian 812 & Black V)
   summary: string;
   buffs: string[];
 }
